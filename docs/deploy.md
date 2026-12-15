@@ -9,14 +9,17 @@
 | API 문서 | https://it-news-hub-api.onrender.com/api/reference | 동작 |
 | 웹 | Vercel `it-news-hub` https://it-news-hub-pi.vercel.app | READY. **Git 연동 없음** (팀에 Vercel GitHub 앱이 없어 파일을 직접 올려 배포). 웹을 고치면 다시 올려야 한다 |
 | DB | Supabase `it-news-hub` (ap-northeast-2) | 마이그레이션 적용됨 (테이블 9개, RLS) |
-| 예약 수집 | GitHub Actions `collect` | **꺼짐** (Secrets 없음) |
+| RSSHub | Render `it-news-hub-rsshub` (무료 Docker, 싱가포르) https://it-news-hub-rsshub.onrender.com | live. 공식 이미지 그대로 (`rsshub/Dockerfile`) |
+| 예약 수집 | GitHub Actions `collect` | **꺼짐**. Secret `COLLECT_URL` 은 넣음, `COLLECT_TOKEN` 필요 |
 
 넣어 둔 환경 변수 (공개 값만):
 
-- Render: `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable 키), `WEB_ORIGIN`, `WEB_BASE_URL`
+- Render API: `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable 키), `WEB_ORIGIN`, `WEB_BASE_URL`, `RSSHUB_BASE_URL`
+- Render RSSHub: `NODE_ENV=production`, `CACHE_TYPE=memory`
+- GitHub Secrets: `COLLECT_URL`
 - Vercel: `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
 
-아직 없는 값 (사용자가 넣는다): Render `DATABASE_URL`(DB 비밀번호 포함, 없으면 메모리 저장소), `COLLECT_TOKEN`, `RESEND_API_KEY`, `MAIL_FROM`, `RSSHUB_BASE_URL`, 선택 `GITHUB_API_TOKEN` / GitHub Secrets `COLLECT_URL`, `COLLECT_TOKEN`.
+아직 없는 값 (비밀값이라 사용자가 넣는다): Render API `DATABASE_URL`(DB 비밀번호 포함, 없으면 메모리 저장소), `COLLECT_TOKEN`, `RESEND_API_KEY`, `MAIL_FROM`, 선택 `GITHUB_API_TOKEN` / GitHub Secret `COLLECT_TOKEN` / Supabase Auth GitHub 공급자(Client ID·Secret), Site URL·Redirect URL.
 
 배포는 사용자가 한다. 이 문서는 권장 설정만 적는다. 값은 모두 사용자가 정한다.
 

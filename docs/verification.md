@@ -7,6 +7,7 @@
 | --- | --- | --- | --- |
 | Render 무료 웹 서비스 메모리 | 512MB, 0.1 CPU. 15분 무요청 시 잠듦, 깨우는 데 약 1분. 아웃바운드 SMTP 포트 25·465·587 차단 (메일은 HTTP API 로) | 확인 | https://render.com/docs/free |
 | Render 무료에서 Docker 이미지 | 무료 플랜 문서·Docker 문서·이미지 배포 문서·요금표 어디에도 Free 인스턴스의 Docker(Dockerfile·사전 빌드 이미지) 허용·금지 문구가 없다. 요금표는 "Docker builds"를 Hobby 항목에 표시한다. 대시보드에서 Free 를 고를 수 있는지 직접 확인해야 한다 | **미검증** (문서로 확인 불가) | https://render.com/docs/free , https://render.com/docs/docker , https://render.com/docs/deploying-an-image , https://render.com/pricing |
+| Render 에서 Bun 실행 (실제 배포) | 2026-12-15 Render 무료 Node 런타임에 `bun install` / `bun src/index.ts` 로 배포해 live. `/api/health`, `/api/openapi.json`, `/api/reference`, `/api/scan/lockfile` 응답 확인 | 확인 (실제 배포) | https://it-news-hub-api.onrender.com/api/health |
 | Render 에서 Bun 실행 | 네이티브 런타임이 Node.js 와 Bun 을 모두 지원. 버전은 `BUN_VERSION` 환경 변수(우선) 또는 루트 `.bun-version` 파일로 고정. 버전을 정했거나 루트에 `bun.lock` 이 있을 때 Bun 이 포함된다. 현재 기본 1.4.5. 저장소에 `.bun-version`(1.4.5)과 `bun.lock` 을 두었다 | 확인 | https://render.com/docs/native-runtimes , https://render.com/docs/bun-version |
 | Supabase 무료 500MB | 프로젝트당 500MB | 확인 | https://supabase.com/pricing |
 | Supabase 활동 인정 기준 | 7일간 "user database activity"가 부족하면 일시 중지. 대시보드 방문, API 요청, 연결된 앱의 요청이 활동으로 명시. 직접 Postgres 연결(DATABASE_URL) 쓰기가 활동인지는 문서에 없다 (troubleshooting 경로는 404) | 확인 (직접 연결은 **미검증**) | https://supabase.com/docs/guides/platform/free-project-pausing |

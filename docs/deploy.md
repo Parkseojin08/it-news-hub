@@ -5,7 +5,7 @@
 | 구성 | 위치 | 상태 |
 | --- | --- | --- |
 | 저장소 | https://github.com/Parkseojin08/it-news-hub (공개) | main |
-| 백엔드 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | live. 2026-12-15 사용자가 Render GitHub 앱에 저장소 권한을 줬다. 푸시 자동 배포 여부는 아래 커밋으로 확인 |
+| 백엔드 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | live. 2026-12-15 사용자가 Render GitHub 앱에 저장소 권한을 줬다. 푸시하면 자동 배포된다 (커밋 2d3a772 에서 trigger new_commit 확인) |
 | API 문서 | https://it-news-hub-api.onrender.com/api/reference | 동작 |
 | 웹 | Vercel `it-news-hub` https://it-news-hub-pi.vercel.app | READY. **Git 연동 없음** (파일을 직접 올려 배포). 2026-12-15 Vercel GitHub 앱 권한은 생겼으나 기존 프로젝트를 저장소에 잇는 것은 대시보드(Settings → Git)에서 해야 한다 |
 | DB | Supabase `it-news-hub` (ap-northeast-2) | 마이그레이션 적용됨 (테이블 9개, RLS) |

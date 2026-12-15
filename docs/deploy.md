@@ -5,7 +5,7 @@
 | 구성 | 위치 | 상태 |
 | --- | --- | --- |
 | 저장소 | https://github.com/Parkseojin08/it-news-hub (공개) | main |
-| 백엔드 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | live. main 푸시 시 자동 배포 |
+| 백엔드 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | live. **푸시해도 자동 배포되지 않음** (Render 에 GitHub 연결이 없어 webhook 이 없다. 대시보드나 커넥터로 수동 배포, 또는 Render 에 GitHub 을 연결) |
 | API 문서 | https://it-news-hub-api.onrender.com/api/reference | 동작 |
 | 웹 | Vercel `it-news-hub` https://it-news-hub-pi.vercel.app | READY. **Git 연동 없음** (팀에 Vercel GitHub 앱이 없어 파일을 직접 올려 배포). 웹을 고치면 다시 올려야 한다 |
 | DB | Supabase `it-news-hub` (ap-northeast-2) | 마이그레이션 적용됨 (테이블 9개, RLS) |

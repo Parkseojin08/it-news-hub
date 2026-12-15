@@ -1,0 +1,265 @@
+[
+ {
+  "ghsa_id": "GHSA-2mw9-3rwf-qwcg",
+  "cve_id": "CVE-2026-150442",
+  "url": "https://api.github.com/advisories/GHSA-2mw9-3rwf-qwcg",
+  "html_url": "https://github.com/advisories/GHSA-2mw9-3rwf-qwcg",
+  "summary": "tedious: Infinite Loop in OutgoingMessageStream via ENVCHANGE PACKET_SIZE",
+  "description": "### Summary\n\nThe client accepts a server-sent ENVCHANGE PACKET_SIZE value without validating it. `OutgoingMessageStream._write()` computes the payload length as `packetSize - 8`. With a packet size of 8 the length is 0, so `slice(0, 0)` and `consume(0)` never shrink the buffer and the `while` loop never ends; it runs synchronously, blocking the Node.js event loop while pushing packets and growing the heap. Negative values make the length negative, which also keeps the loop condition true.\n\n### Details\n\n- `src/token/env-change-token-parser.ts:85-86`: the server-sent PACKET_SIZE value is `parseInt`ed with no bounds check\n- `src/token/handler.ts:399` (`Login7TokenHandler`, during login) and `:461` (`RequestTokenHandler`): pass it to `messageIo.packetSize()`\n- `src/message-io.ts:58`: assigns it to `outgoingMessageStream.packetSize` unchecked\n- `src/outgoing-message-stream.ts:30-41`: `_write()` splits outgoing data into packets of `packetSize - HEADER_LENGTH` bytes\n\n### Proof of concept\n\n1. Run a fake TDS server over loopback that sends an ENVCHANGE PACKET_SIZE token with a value of 8 or less during login.\n2. Connect to it with the unmodified tedious 20.3.8 npm package and send a request.\n3. The client spins forever in OutgoingMessageStream or exhausts the heap, and the Node.js process stops serving.\n\n### Impact\n\nA malicious SQL Server, or an attacker who can impersonate one, can hang or crash any Node.js process that connects to it with tedious. The token is accepted during login, before authentication completes. Because the loop blocks the event loop, the whole process and every other connection and request it serves are affected, not only the malicious connection. Impersonation by a network attacker requires encryption to be off or certificate validation to be disabled (`trustServerCertificate`).\n\n\n### Patches\n\nFixed in **tedious 20.4.1**. tedious now rejects packet sizes outside the 512–32767 range allowed by the TDS protocol. An invalid value fails the login or the current request, closes the connection, and is never used.\n\n- Fix: https://github.com/tediousjs/tedious/pull/1852 (commit https://github.com/tediousjs/tedious/commit/4bbdac8934156cc974d7685609b499ef0e5676a5)\n- Release: https://github.com/tediousjs/tedious/releases/tag/v20.4.1\n\n### Workarounds\n\nUpgrade to 20.4.1. If you can't upgrade right away, connect only to trusted servers with `encrypt: true` (or `strict`) and certificate validation on (`trustServerCertificate: false`), so a network attacker can't impersonate the server.",
+  "type": "reviewed",
+  "severity": "high",
+  "repository_advisory_url": "https://api.github.com/repos/tediousjs/tedious/security-advisories/GHSA-2mw9-3rwf-qwcg",
+  "source_code_location": "https://github.com/tediousjs/tedious",
+  "identifiers": [
+   {
+    "value": "GHSA-2mw9-3rwf-qwcg",
+    "type": "GHSA"
+   },
+   {
+    "value": "CVE-2026-150442",
+    "type": "CVE"
+   }
+  ],
+  "references": [
+   "https://github.com/tediousjs/tedious/security/advisories/GHSA-2mw9-3rwf-qwcg",
+   "https://nvd.nist.gov/vuln/detail/CVE-2026-150442",
+   "https://github.com/tediousjs/tedious/pull/1852",
+   "https://github.com/tediousjs/tedious/commit/4bbdac8934156cc974d7685609b499ef0e5676a5",
+   "https://github.com/tediousjs/tedious/blob/v20.4.0/src/outgoing-message-stream.ts#L29-L43",
+   "https://github.com/tediousjs/tedious/releases/tag/v20.4.1",
+   "https://www.vulncheck.com/advisories/tedious-from-0.0.5-before-20.4.1-infinite-loop-via-envchange-packet-size",
+   "https://github.com/advisories/GHSA-2mw9-3rwf-qwcg"
+  ],
+  "published_at": "2026-12-14T22:07:23Z",
+  "updated_at": "2026-12-14T22:07:27Z",
+  "github_reviewed_at": "2026-12-14T22:07:23Z",
+  "nvd_published_at": null,
+  "withdrawn_at": null,
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "tedious"
+    },
+    "vulnerable_version_range": "<= 20.4.0",
+    "first_patched_version": "20.4.1",
+    "vulnerable_functions": []
+   }
+  ],
+  "cvss_severities": {
+   "cvss_v3": {
+    "vector_string": null,
+    "score": 0
+   },
+   "cvss_v4": {
+    "vector_string": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+    "score": 8.2
+   }
+  },
+  "cwes": [
+   {
+    "cwe_id": "CWE-1284",
+    "name": "Improper Validation of Specified Quantity in Input"
+   }
+  ],
+  "credits": [],
+  "comments": 2,
+  "cvss": {
+   "vector_string": null,
+   "score": null
+  },
+  "epss": {
+   "percentage": 0.00705,
+   "percentile": 0.5506
+  }
+ },
+ {
+  "ghsa_id": "GHSA-27g4-8gfp-mm2j",
+  "cve_id": "CVE-2026-150447",
+  "url": "https://api.github.com/advisories/GHSA-27g4-8gfp-mm2j",
+  "html_url": "https://github.com/advisories/GHSA-27g4-8gfp-mm2j",
+  "summary": "parse-nested-form-data vulnerable to denial of service via large array indices",
+  "description": "### Impact\n\nA single form field with a large array index in its name, such as `a[100000000]`, blocks the JavaScript event loop while `parseFormData` runs. The time grows with the index: about 1.4 s for `a[10000000]`, about 14 s for `a[100000000]`, and minutes for `a[4294967294]`. The field name is about 15 bytes, and several such fields add up.\n\nAny server that parses untrusted `FormData` with this library (for example a Remix or React Router action) can be made unresponsive by one unauthenticated request. All builds (CJS, ESM, UMD) are affected.\n\nAlso fixed in the same release: 200 000 ordered entries threw a `RangeError`, and indices above `4294967294` were silently dropped.\n\n### Patches\n\nFixed in **1.1.0**. Arrays are now compacted in time proportional to the number of entries, not to the largest index. An index above `4294967294` (the largest JavaScript array index) throws the new `InvalidPathError`.\n\n```sh\nnpm install parse-nested-form-data@^1.1.0\n```\n\n### Workarounds\n\nIf you can't upgrade, reject field names with long digit runs inside brackets before calling `parseFormData`, for example names that match `/\\[\\d{7,}\\]/`.\n\n### Details\n\n`parseFormData` stored each value at the given array index and then compacted every ordered array with `orderedArray.splice(0, orderedArray.length, ...orderedArray.flat(0))`. Both `flat(0)` and `splice` visit every slot up to the array's `length`, so one value at a huge index made a sparse array whose compaction took seconds to minutes. Spreading many values into `splice` also overflowed the call stack.\n\n### Credits\n\nReported by Zachariah Mithani (@zachariah-mithani, AploSec).",
+  "type": "reviewed",
+  "severity": "high",
+  "repository_advisory_url": "https://api.github.com/repos/milamer/parse-nested-form-data/security-advisories/GHSA-27g4-8gfp-mm2j",
+  "source_code_location": "https://github.com/milamer/parse-nested-form-data",
+  "identifiers": [
+   {
+    "value": "GHSA-27g4-8gfp-mm2j",
+    "type": "GHSA"
+   },
+   {
+    "value": "CVE-2026-150447",
+    "type": "CVE"
+   }
+  ],
+  "references": [
+   "https://github.com/milamer/parse-nested-form-data/security/advisories/GHSA-27g4-8gfp-mm2j",
+   "https://nvd.nist.gov/vuln/detail/CVE-2026-150447",
+   "https://github.com/milamer/parse-nested-form-data/commit/cd88e9e2f8ff087b6aff85904a581363fcc08834",
+   "https://github.com/milamer/parse-nested-form-data/blob/v1.0.1/src/index.ts#L527-L531",
+   "https://github.com/milamer/parse-nested-form-data/releases/tag/v1.1.0",
+   "https://www.vulncheck.com/advisories/parse-nested-form-data-from-1.0.0-before-1.1.0-inefficient-algorithmic-complexity-via-parseformdata",
+   "https://github.com/advisories/GHSA-27g4-8gfp-mm2j"
+  ],
+  "published_at": "2026-12-14T18:05:20Z",
+  "updated_at": "2026-12-14T18:05:23Z",
+  "github_reviewed_at": "2026-12-14T18:05:20Z",
+  "nvd_published_at": null,
+  "withdrawn_at": null,
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "parse-nested-form-data"
+    },
+    "vulnerable_version_range": ">= 1.0.0, < 1.1.0",
+    "first_patched_version": "1.1.0",
+    "vulnerable_functions": []
+   }
+  ],
+  "cvss_severities": {
+   "cvss_v3": {
+    "vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+    "score": 7.5
+   },
+   "cvss_v4": {
+    "vector_string": null,
+    "score": 0
+   }
+  },
+  "cwes": [
+   {
+    "cwe_id": "CWE-400",
+    "name": "Uncontrolled Resource Consumption"
+   },
+   {
+    "cwe_id": "CWE-770",
+    "name": "Allocation of Resources Without Limits or Throttling"
+   }
+  ],
+  "credits": [
+   {
+    "user": {
+     "login": "zachariah-mithani",
+     "id": 118302440,
+     "node_id": "U_kgDOBw0m6A",
+     "avatar_url": "https://avatars.githubusercontent.com/u/118302440?v=4",
+     "gravatar_id": "",
+     "url": "https://api.github.com/users/zachariah-mithani",
+     "html_url": "https://github.com/zachariah-mithani",
+     "followers_url": "https://api.github.com/users/zachariah-mithani/followers",
+     "following_url": "https://api.github.com/users/zachariah-mithani/following{/other_user}",
+     "gists_url": "https://api.github.com/users/zachariah-mithani/gists{/gist_id}",
+     "starred_url": "https://api.github.com/users/zachariah-mithani/starred{/owner}{/repo}",
+     "subscriptions_url": "https://api.github.com/users/zachariah-mithani/subscriptions",
+     "organizations_url": "https://api.github.com/users/zachariah-mithani/orgs",
+     "repos_url": "https://api.github.com/users/zachariah-mithani/repos",
+     "events_url": "https://api.github.com/users/zachariah-mithani/events{/privacy}",
+     "received_events_url": "https://api.github.com/users/zachariah-mithani/received_events",
+     "type": "User",
+     "user_view_type": "public",
+     "site_admin": false
+    },
+    "type": "reporter"
+   },
+   {
+    "user": {
+     "login": "0x5t4l1n",
+     "id": 161853795,
+     "node_id": "U_kgDOCaWxYw",
+     "avatar_url": "https://avatars.githubusercontent.com/u/161853795?v=4",
+     "gravatar_id": "",
+     "url": "https://api.github.com/users/0x5t4l1n",
+     "html_url": "https://github.com/0x5t4l1n",
+     "followers_url": "https://api.github.com/users/0x5t4l1n/followers",
+     "following_url": "https://api.github.com/users/0x5t4l1n/following{/other_user}",
+     "gists_url": "https://api.github.com/users/0x5t4l1n/gists{/gist_id}",
+     "starred_url": "https://api.github.com/users/0x5t4l1n/starred{/owner}{/repo}",
+     "subscriptions_url": "https://api.github.com/users/0x5t4l1n/subscriptions",
+     "organizations_url": "https://api.github.com/users/0x5t4l1n/orgs",
+     "repos_url": "https://api.github.com/users/0x5t4l1n/repos",
+     "events_url": "https://api.github.com/users/0x5t4l1n/events{/privacy}",
+     "received_events_url": "https://api.github.com/users/0x5t4l1n/received_events",
+     "type": "User",
+     "user_view_type": "public",
+     "site_admin": false
+    },
+    "type": "finder"
+   }
+  ],
+  "comments": 5,
+  "cvss": {
+   "vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+   "score": 7.5
+  },
+  "epss": {
+   "percentage": 0.01048,
+   "percentile": 0.6578
+  }
+ },
+ {
+  "ghsa_id": "GHSA-v5f6-vr9p-5pr6",
+  "cve_id": null,
+  "url": "https://api.github.com/advisories/GHSA-v5f6-vr9p-5pr6",
+  "html_url": "https://github.com/advisories/GHSA-v5f6-vr9p-5pr6",
+  "summary": "Convex Auth v1: Account takeover with phone sign-in",
+  "description": "### Summary\n\nIn `@convex-dev/auth` before 0.0.99, an unauthenticated attacker can take over existing user accounts in apps that use a phone (SMS) sign-in provider.\n\nConvex rolled out a temporary server-side fix to all Convex cloud deployments that applies the fix at runtime. Self-hosted and local deployments do not receive it.\n\n**Convex strongly recommends that all users of Convex Auth v1 update to `@convex-dev/auth@0.0.99` (or newer).**\n\n### Impact\n\nAn attacker without an account can sign in as another user of the app, and get full access to that user's account. Users who sign in with a phone number are at risk.\n\nThis happens when:\n- The Convex deployment uses a vulnerable (< 0.0.99) version of `@convex-dev/auth`\n- AND the app configures a phone sign-in provider (a provider with `type: \"phone\"`, for example an SMS one-time code provider built on Twilio)\n\nA variant of the bug also lets an attacker add any phone number to their own account as verified, without having access to that number.\n\nNot affected:\n- Apps that don't configure a phone sign-in provider\n- `@convex-dev/auth` 2.x, which does not support phone login methods yet\n\nImpact by deployment type:\n- **Convex cloud deployments** (managed by Convex): protected by a best-effort server-side fix since 2026-12-02 (see below). Updating is still strongly recommended.\n- **[Self-hosted deployments](https://docs.convex.dev/self-hosting)** and **[local deployments](https://docs.convex.dev/cli/local-deployments)**: not protected until you update.\n\n### Remediation and mitigation\n\n**Convex strongly recommends that all users of Convex Auth v1 update to `@convex-dev/auth@0.0.99` (or newer).** This update fixes the root issue and contains no breaking changes. It also fixes [GHSA-8294-qrgq-r2pw](https://github.com/convex/convex-auth/security/advisories/GHSA-8294-qrgq-r2pw).\n\n```sh\nnpm install @convex-dev/auth@^0.0.99\n```\n\n#### Mitigation\nConvex rolled out a temporary server-side fix to all Convex cloud deployments: on 2026-12-01 for the Free, Starter and Professional plans, and on 2026-12-02 for the Business and Enterprise plans. It applies the same fix as `@convex-dev/auth@0.0.99` at runtime, without requiring a redeploy.\n\nThis mitigation is best-effort. It detects the vulnerable code by recognizing the patterns found in released versions of `@convex-dev/auth` as they are bundled by the Convex CLI. We have tested it against as many combinations of versions as we could, but we cannot guarantee it covers every one. In particular, it does not cover copies of `@convex-dev/auth` that were modified (for example with `patch-package` or `pnpm patch`). **Updating to `@convex-dev/auth@0.0.99` (or newer) is the only way to be sure you are protected.**\n\nConvex [self-hosted](https://docs.convex.dev/self-hosting) deployments and [local deployments](https://docs.convex.dev/cli/local-deployments) do not receive this mitigation. For those, updating to `@convex-dev/auth@0.0.99` (or newer) is the only protection.",
+  "type": "reviewed",
+  "severity": "critical",
+  "repository_advisory_url": "https://api.github.com/repos/convex/convex-auth/security-advisories/GHSA-v5f6-vr9p-5pr6",
+  "source_code_location": "https://github.com/convex/convex-auth",
+  "identifiers": [
+   {
+    "value": "GHSA-v5f6-vr9p-5pr6",
+    "type": "GHSA"
+   }
+  ],
+  "references": [
+   "https://github.com/convex/convex-auth/security/advisories/GHSA-v5f6-vr9p-5pr6",
+   "https://github.com/convex/convex-auth/commit/2e0457bda73380a97dd950596d1961a1fb5bd121",
+   "https://github.com/convex/convex-auth/commit/a0474d3b8fa2757fb2c24915603e65aaea94c88a",
+   "https://github.com/convex/convex-auth/releases/tag/v0.0.99",
+   "https://github.com/advisories/GHSA-v5f6-vr9p-5pr6"
+  ],
+  "published_at": "2026-12-14T16:22:22Z",
+  "updated_at": "2026-12-14T16:22:27Z",
+  "github_reviewed_at": "2026-12-14T16:22:22Z",
+  "nvd_published_at": null,
+  "withdrawn_at": null,
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "@convex-dev/auth"
+    },
+    "vulnerable_version_range": "< 0.0.99",
+    "first_patched_version": "0.0.99",
+    "vulnerable_functions": []
+   }
+  ],
+  "cvss_severities": {
+   "cvss_v3": {
+    "vector_string": null,
+    "score": 0
+   },
+   "cvss_v4": {
+    "vector_string": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+    "score": 9.3
+   }
+  },
+  "cwes": [
+   {
+    "cwe_id": "CWE-287",
+    "name": "Improper Authentication"
+   }
+  ],
+  "credits": [],
+  "comments": 0,
+  "cvss": {
+   "vector_string": null,
+   "score": null
+  }
+ }
+]

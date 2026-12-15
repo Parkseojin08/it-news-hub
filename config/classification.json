@@ -1,0 +1,36 @@
+{
+  "$comment": "영역 분류 설정. 패키지 이름(정확히 일치 또는 접두사)과 제목 키워드(대소문자 무시, 단어 경계)로 비교한다. 어디에도 맞지 않으면 other.",
+  "fallback": "other",
+  "areas": [
+    {
+      "id": "frontend",
+      "label": "Frontend",
+      "packages": ["react", "react-dom", "vue", "svelte", "@angular/", "next", "nuxt", "vite", "webpack", "esbuild", "rollup", "parcel", "tailwindcss", "postcss", "sass", "less", "jquery", "preact", "solid-js", "@vitejs/", "@sveltejs/", "@vue/", "@remix-run/", "astro", "styled-components", "@emotion/", "redux", "@reduxjs/", "zustand", "react-router", "react-router-dom"],
+      "keywords": ["frontend", "front-end", "react", "vue", "svelte", "angular", "next.js", "nuxt", "vite", "webpack", "css", "html", "browser", "dom", "tailwind", "프론트엔드", "웹 브라우저"]
+    },
+    {
+      "id": "backend",
+      "label": "Backend",
+      "packages": ["express", "koa", "fastify", "hono", "@nestjs/", "@hapi/", "hapi", "body-parser", "cookie", "jsonwebtoken", "passport", "axios", "node-fetch", "undici", "ws", "socket.io", "graphql", "@apollo/", "multer", "cors", "helmet", "request", "got", "nodemailer"],
+      "keywords": ["backend", "back-end", "server", "api", "express", "fastify", "nestjs", "graphql", "rest", "http", "microservice", "백엔드", "서버"]
+    },
+    {
+      "id": "lang_runtime",
+      "label": "언어·런타임",
+      "packages": ["typescript", "@types/node", "tslib", "core-js", "@babel/", "babel", "deno", "bun", "ts-node", "tsx", "node-gyp", "semver", "lodash", "minimist"],
+      "keywords": ["node.js", "nodejs", "deno", "bun", "typescript", "javascript", "ecmascript", "rust", "golang", "python", "java", "kotlin", "swift", "runtime", "compiler", "v8", "wasm", "webassembly", "언어", "런타임", "컴파일러"]
+    },
+    {
+      "id": "database",
+      "label": "Database",
+      "packages": ["pg", "postgres", "mysql", "mysql2", "mongodb", "mongoose", "redis", "ioredis", "sqlite3", "better-sqlite3", "prisma", "@prisma/", "typeorm", "sequelize", "knex", "drizzle-orm", "tedious", "mssql", "@supabase/", "oracledb"],
+      "keywords": ["database", "postgres", "postgresql", "mysql", "mariadb", "sqlite", "mongodb", "redis", "sql", "orm", "supabase", "nosql", "데이터베이스", "db"]
+    },
+    {
+      "id": "ai_ml",
+      "label": "AI·ML",
+      "packages": ["openai", "@anthropic-ai/", "langchain", "@langchain/", "@tensorflow/", "onnxruntime-node", "@huggingface/", "ai", "@ai-sdk/"],
+      "keywords": ["ai", "llm", "gpt", "chatgpt", "claude", "anthropic", "openai", "gemini", "machine learning", "ml", "neural", "codex", "inference", "embedding", "인공지능", "머신러닝", "에이전트"]
+    }
+  ]
+}

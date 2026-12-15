@@ -1,0 +1,149 @@
+import { z } from "@hono/zod-openapi";
+
+// OpenAPI 문서와 요청 검증에 함께 쓰는 스키마.
+// RSSHub lib/api 처럼 라우트마다 createRoute 로 정의하고 /api/openapi.json 으로 문서를 만든다.
+
+export const ErrorSchema = z
+  .object({
+    error: z.string().openapi({ example: "로그인이 필요합니다" }),
+    code: z.enum(["not_json", "package_json", "not_lockfile"]).optional().openapi({ description: "lock 파일 거부 이유 (422)" }),
+  })
+  .openapi("Error");
+
+export const PackageRefSchema = z
+  .object({ name: z.string().openapi({ example: "lodash" }), version: z.string().openapi({ example: "4.17.15" }) })
+  .openapi("PackageRef");
+
+export const VulnSchema = z
+  .object({
+    id: z.string().openapi({ example: "GHSA-35jh-r3h4-6jhm" }),
+    aliases: z.array(z.string()),
+    summary: z.string().openapi({ description: "OSV 영어 원문" }),
+    details: z.string().openapi({ description: "OSV 영어 원문" }),
+    score: z.number().nullable(),
+    scoreSource: z.enum(["cvss_v3", "severity_label", "none"]),
+    severityLabel: z.string().nullable(),
+    vector: z.string().nullable(),
+    fixedVersions: z.array(z.string()),
+    activelyExploited: z.boolean().openapi({ description: "CVE 가 CISA KEV 사본에 있음" }),
+    url: z.string(),
+  })
+  .openapi("Vuln");
+
+export const PackageResultSchema = z
+  .object({
+    name: z.string(),
+    version: z.string(),
+    state: z.enum(["ok", "vulnerable", "failed", "skipped"]),
+    failureReasons: z.array(z.string()),
+    vulns: z.array(VulnSchema),
+    activelyExploited: z.boolean(),
+    maxScore: z.number().nullable(),
+    deprecated: z.string().nullable(),
+    latest: z.string().nullable(),
+    recommended: z.string().nullable(),
+    recommendedKind: z.enum(["fix_same_major", "fix_major_change", "same_major_latest", "no_fix"]).nullable(),
+    majorChange: z.boolean(),
+    noFixVulnIds: z.array(z.string()),
+  })
+  .openapi("PackageResult");
+
+export const LockfileBodySchema = z
+  .object({ content: z.string().openapi({ description: "package-lock.json 파일 내용" }) })
+  .openapi("LockfileBody");
+
+export const ScanLockfileResponseSchema = z
+  .object({ packages: z.array(PackageRefSchema), skipped: z.array(PackageRefSchema), results: z.array(PackageResultSchema) })
+  .openapi("ScanLockfileResponse");
+
+export const ScanBodySchema = z
+  .object({ packages: z.array(PackageRefSchema).max(20000).openapi({ description: "정확한 semver 버전만" }) })
+  .openapi("ScanBody");
+
+export const ScanResponseSchema = z.object({ results: z.array(PackageResultSchema) }).openapi("ScanResponse");
+
+export const FeedQuerySchema = z.object({
+  type: z.enum(["advisory", "news"]).optional().openapi({ param: { name: "type", in: "query" }, description: "없으면 둘 다" }),
+  areas: z.string().optional().openapi({ param: { name: "areas", in: "query" }, example: "frontend,database", description: "영역 id 쉼표 구분. 하나라도 맞으면 포함" }),
+  limit: z.string().optional().openapi({ param: { name: "limit", in: "query" }, example: "50", description: "1~200, 기본 50" }),
+  cursor: z.string().optional().openapi({ param: { name: "cursor", in: "query" }, description: "이전 응답의 nextCursor" }),
+});
+
+export const FeedItemSchema = z
+  .object({
+    id: z.number(),
+    type: z.enum(["advisory", "news"]),
+    title: z.string(),
+    link: z.string(),
+    source: z.string(),
+    publishedAt: z.string().nullable(),
+    areas: z.array(z.string()),
+    packages: z.array(z.string()),
+    myProject: z.boolean().openapi({ description: "로그인한 회원의 \"내 프로젝트 해당\"" }),
+  })
+  .openapi("FeedItem");
+
+const LabelSchema = z.object({ id: z.string(), label: z.string() });
+export const FeedResponseSchema = z
+  .object({ areas: z.array(LabelSchema), types: z.array(LabelSchema), items: z.array(FeedItemSchema), nextCursor: z.string().nullable() })
+  .openapi("FeedResponse");
+
+export const SourcesResponseSchema = z
+  .object({
+    sources: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        type: z.string(),
+        official: z.boolean(),
+        intervalMinutes: z.number(),
+        lastSuccessAt: z.string().nullable(),
+        lastAttemptAt: z.string().nullable(),
+        lastError: z.string().nullable(),
+      }),
+    ),
+  })
+  .openapi("SourcesResponse");
+
+export const CollectResponseSchema = z
+  .object({
+    startedAt: z.string(),
+    sources: z.array(z.object({ sourceId: z.string(), status: z.enum(["ok", "failed", "skipped_not_due"]), inserted: z.number().optional(), error: z.string().optional() })),
+    matching: z.any(),
+    reports: z.any(),
+  })
+  .openapi("CollectResponse");
+
+export const ProjectSchema = z
+  .object({ id: z.string(), userId: z.string(), name: z.string(), notifyEmail: z.string().nullable(), createdAt: z.string(), updatedAt: z.string() })
+  .openapi("Project");
+
+export const CreateProjectBodySchema = z
+  .object({ name: z.string().openapi({ description: "1~100자" }), content: z.string().openapi({ description: "package-lock.json 파일 내용" }) })
+  .openapi("CreateProjectBody");
+
+const StatusRowSchema = z.object({ name: z.string(), version: z.string(), status: z.enum(["none", "change_required", "resolved"]) });
+export const ProjectSaveResponseSchema = z
+  .object({ project: ProjectSchema, results: z.array(PackageResultSchema), statuses: z.array(StatusRowSchema), skipped: z.array(PackageRefSchema).optional() })
+  .openapi("ProjectSaveResponse");
+
+export const ProjectDetailResponseSchema = z
+  .object({
+    project: ProjectSchema,
+    checks: z.array(
+      z.object({
+        projectId: z.string(),
+        packageName: z.string(),
+        installedVersion: z.string(),
+        status: z.enum(["none", "change_required", "resolved"]),
+        requiredVersion: z.string().nullable(),
+        result: PackageResultSchema,
+        checkedAt: z.string(),
+      }),
+    ),
+  })
+  .openapi("ProjectDetailResponse");
+
+export const ProjectIdParamSchema = z.object({
+  id: z.string().openapi({ param: { name: "id", in: "path" }, example: "3f0e1c2a-0000-4000-8000-000000000000" }),
+});

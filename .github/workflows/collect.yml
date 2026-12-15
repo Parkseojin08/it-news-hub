@@ -1,0 +1,39 @@
+# 수집 엔드포인트를 주기적으로 호출한다. 서버 안에는 스케줄러가 없다.
+# 필요한 GitHub Secrets (값은 사용자가 넣는다):
+#   COLLECT_URL   - 백엔드 API 기준 주소 (예: https://<서비스>.onrender.com)
+#   COLLECT_TOKEN - 서버의 COLLECT_TOKEN 과 같은 값
+name: collect
+
+on:
+  schedule:
+    # 정각을 피해 매시 7분, 37분 (UTC). 30분 주기. 출처별 주기는 서버가 판단한다.
+    - cron: "7,37 * * * *"
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Call collect endpoint (Render 가 잠들어 있을 수 있어 시간 초과를 넉넉히, 실패 시 1회 재시도)
+        env:
+          COLLECT_URL: ${{ secrets.COLLECT_URL }}
+          COLLECT_TOKEN: ${{ secrets.COLLECT_TOKEN }}
+        run: |
+          set -u
+          call() {
+            curl -sS --fail-with-body --max-time 300 -X POST \
+              -H "x-collect-token: ${COLLECT_TOKEN}" \
+              "${COLLECT_URL%/}/api/collect"
+          }
+          if ! call; then
+            echo "첫 호출 실패, 30초 뒤 한 번 더 시도"
+            sleep 30
+            call
+          fi

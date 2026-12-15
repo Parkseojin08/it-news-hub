@@ -1,0 +1,44 @@
+# DB 스키마
+
+마이그레이션: `migrations/0001_init.sql` (로컬 파일. 원격 DB 에 적용하지 않았다. 적용은 사용자가 한다).
+자세한 설명은 Notion `PROJECT / IT News Hub / DB 설계서`.
+
+## 원칙
+
+- 피드 항목은 제목, 링크, 출처, 게시 시각만 저장한다. 본문 컬럼이 없다.
+- OSV·npm 데이터는 저장하지 않는다. KEV 만 사본을 둔다.
+- 비회원 데이터는 저장하지 않는다.
+- 서버는 `DATABASE_URL` 직접 연결로만 접근한다. 모든 테이블에 RLS 를 켜고 정책을 두지 않아 anon 키로는 접근할 수 없다.
+
+## 엔티티 → 테이블
+
+| 엔티티 | 테이블 | 키 | 주요 컬럼 |
+| --- | --- | --- | --- |
+| 출처 상태 | source_status | source_id | last_attempt_at, last_success_at, last_error |
+| 뉴스 항목 | news_items | id, link(unique) | source_id, title, published_at, collected_at |
+| 보안 권고 | advisories | id, link(unique) | source_id, title, published_at, advisory_id, cve_ids[], packages[] |
+| KEV 사본 | kev_entries | cve_id | vendor_project, product, vulnerability_name, date_added |
+| 프로젝트 | projects | id(uuid) | user_id(Supabase auth.users.id), name, notify_email |
+| 의존성 | dependencies | (project_id, name, version) | |
+| 점검 결과 | check_results | (project_id, package_name, installed_version) | status(none/change_required/resolved), required_version, result(jsonb) |
+| (내 프로젝트 해당) | advisory_matches | (advisory_id, project_id) | matched_at |
+| 보고 기록 | report_log | id, dedup_key(unique) | to_email, payload, state(pending/sent/failed), attempts, last_error, sent_at |
+
+## 관계
+
+```txt
+projects 1─N dependencies
+projects 1─N check_results
+projects 1─N report_log
+projects N─M advisories  (advisory_matches)
+```
+
+## 인덱스
+
+| 테이블 | 인덱스 | 용도 |
+| --- | --- | --- |
+| news_items, advisories | (published_at desc, id desc) | 최신순 목록 |
+| advisories | GIN(packages) | 패키지 이름 대조 |
+| dependencies | name | 새 권고의 패키지를 쓰는 프로젝트 찾기 |
+| projects | user_id | 내 프로젝트 목록 |
+| report_log | state (sent 제외 부분 인덱스) | 보내지 않은 기록 |

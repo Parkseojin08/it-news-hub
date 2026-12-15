@@ -1,0 +1,60 @@
+# 배포 권장 설정
+
+배포는 사용자가 한다. 이 문서는 권장 설정만 적는다. 값은 모두 사용자가 정한다.
+
+## 1. 백엔드 API·수집기 (Render 무료 웹 서비스)
+
+| 항목 | 값 |
+| --- | --- |
+| 런타임 | Node |
+| 빌드 명령 | `bun install` |
+| 시작 명령 | `bun src/index.ts` |
+| 루트 디렉터리 | 저장소 루트 |
+| 환경 변수 | `.env.example` 의 이름 (DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY, COLLECT_TOKEN, RSSHUB_BASE_URL, WEB_ORIGIN, RESEND_API_KEY, MAIL_FROM, WEB_BASE_URL, 선택 GITHUB_API_TOKEN) |
+
+- Bun: Render 네이티브 런타임이 Bun 을 지원한다. 버전은 저장소 루트의 `.bun-version`(1.4.5)으로 고정했다. `BUN_VERSION` 환경 변수를 넣으면 그 값이 우선한다 (docs/verification.md).
+- 무료 서비스는 15분 동안 요청이 없으면 잠들고, 깨우는 데 약 1분 걸린다. 수집 워크플로는 시간 초과 300초 + 1회 재시도다.
+- 서버 안에 스케줄러는 없다.
+- API 문서: 배포 주소의 `/api/openapi.json`(OpenAPI 3.1), `/api/reference`(Scalar 화면).
+
+## 2. RSSHub (별도 서비스)
+
+- 공식 Docker 이미지 `diygod/rsshub` (또는 `ghcr.io/diygod/rsshub`)를 별도 서비스로 띄운다. 수정하지 않는다 (AGPL-3.0).
+- 띄운 주소를 백엔드의 `RSSHUB_BASE_URL` 로 넣는다.
+- Render 무료 플랜의 Docker 이미지 지원과 RSSHub 에 필요한 메모리(무료 512MB 로 충분한지)는 **확인 필요**.
+- RSSHub 가 꺼져 있거나 실패해도 다른 출처 수집은 계속된다.
+
+## 3. 웹 (정적 파일)
+
+| 항목 | 값 |
+| --- | --- |
+| 디렉터리 | `web/` |
+| 빌드 | `bun install && bun run build` (결과 `web/dist/`) |
+| 환경 변수 | `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (`web/.env.example`) |
+
+- 설계서는 Vercel Hobby 를 쓴다. Hobby 는 개인·비상업적 용도만 허용한다 (docs/verification.md).
+
+## 4. DB (Supabase)
+
+- `migrations/0001_init.sql` 을 SQL 편집기에서 실행한다. 이 저장소는 원격 DB 에 적용하지 않았다.
+- 무료 500MB. 7일 동안 활동이 적으면 일시 중지된다. 직접 연결 쓰기가 활동으로 인정되는지는 **확인 필요**.
+
+## 5. GitHub 로그인 (Supabase Auth)
+
+- Supabase 대시보드 → Authentication → Providers → GitHub 를 켜고 GitHub OAuth App 의 Client ID/Secret 을 넣는다 (사용자가 직접).
+- 웹은 `signInWithOAuth({ provider: "github" })` 만 호출하고 추가 범위(repo)는 요청하지 않는다.
+- Redirect URL 에 웹 주소를 추가한다.
+
+## 6. 주기 실행 (GitHub Actions)
+
+- `.github/workflows/collect.yml`: 매시 7분, 37분(UTC).
+- 저장소 Secrets: `COLLECT_URL`(백엔드 주소), `COLLECT_TOKEN`(서버와 같은 값).
+- 공개 저장소에서 60일 동안 활동이 없으면 예약 실행이 자동으로 꺼진다.
+
+## 7. 메일 보고
+
+- 서비스: Resend HTTP API (Render 무료는 SMTP 포트가 막혀 있다).
+- 사용자가 할 일: Resend 계정에서 발신 도메인을 인증하고 API 키를 만든 뒤, Render 환경 변수에 `RESEND_API_KEY`, `MAIL_FROM`(인증한 도메인의 주소), `WEB_BASE_URL`(웹 주소)을 넣는다.
+- 둘 중 하나라도 없으면 메일을 보내지 않고 `report_log` 에 pending 으로만 남긴다. 키를 넣은 뒤에는 7일 이내 기록만 보낸다.
+- 보고 방식: 수집할 때마다 받는 사람별로 한 통에 묶어 보낸다 (`src/report/policy.ts`). 실패하면 다음 수집 때 한 번 더 보낸다.
+- 무료 한도: 하루 100통, 월 3,000통.

@@ -1,0 +1,159 @@
+import { normalizeLink } from "../feedParser";
+import type { FeedItem, KevEntry, PackageRef } from "../types";
+import { isAfter, sortAtOf, typeRank, type FeedCursor } from "./repo";
+import type {
+  Project,
+  ReportRecord,
+  ReportState,
+  Repo,
+  SourceStatus,
+  StoredCheckResult,
+  StoredFeedItem,
+} from "./repo";
+
+/** 테스트와 DATABASE_URL 없는 로컬 실행용 저장소. 동작은 PgRepo 와 같다. */
+export class MemoryRepo implements Repo {
+  feed: StoredFeedItem[] = [];
+  kev = new Map<string, KevEntry>();
+  sources = new Map<string, SourceStatus>();
+  projects = new Map<string, Project>();
+  deps = new Map<string, PackageRef[]>();
+  results = new Map<string, StoredCheckResult>();
+  matches = new Set<string>();
+  reports: ReportRecord[] = [];
+  /** 쓰기 호출 기록 (비회원 데이터 미저장 테스트용) */
+  writes: string[] = [];
+  private seq = 1;
+
+  private now() {
+    return new Date().toISOString();
+  }
+
+  async insertFeedItems(items: FeedItem[]) {
+    this.writes.push("insertFeedItems");
+    const existing = new Set(this.feed.map((f) => f.link));
+    const out: StoredFeedItem[] = [];
+    for (const it of items) {
+      const link = normalizeLink(it.link);
+      if (existing.has(link)) continue;
+      existing.add(link);
+      const s: StoredFeedItem = { ...it, link, id: this.seq++, collectedAt: this.now() };
+      this.feed.push(s);
+      out.push(s);
+    }
+    return out;
+  }
+  async listFeedItems(q: { type?: "advisory" | "news"; limit: number; cursor?: FeedCursor }) {
+    const key = (f: StoredFeedItem): FeedCursor => ({ at: sortAtOf(f), rank: typeRank(f.type), id: f.id });
+    return this.feed
+      .filter((f) => !q.type || f.type === q.type)
+      .filter((f) => !q.cursor || isAfter(key(f), q.cursor))
+      .sort((a, b) => (isAfter(key(a), key(b)) ? 1 : -1))
+      .slice(0, q.limit);
+  }
+
+  async replaceKev(entries: KevEntry[]) {
+    this.writes.push("replaceKev");
+    this.kev = new Map(entries.map((e) => [e.cveId, e]));
+  }
+  async kevLookup(cveIds: string[]) {
+    return new Set(cveIds.filter((c) => this.kev.has(c)));
+  }
+
+  async getSourceStatuses() {
+    return new Map(this.sources);
+  }
+  async recordSourceAttempt(sourceId: string, at: string, error: string | null) {
+    this.writes.push("recordSourceAttempt");
+    const prev = this.sources.get(sourceId);
+    this.sources.set(sourceId, {
+      sourceId,
+      lastAttemptAt: at,
+      lastSuccessAt: error ? (prev?.lastSuccessAt ?? null) : at,
+      lastError: error,
+    });
+  }
+
+  async createProject(p: { userId: string; name: string; notifyEmail: string | null }) {
+    this.writes.push("createProject");
+    const id = crypto.randomUUID();
+    const proj: Project = { id, ...p, createdAt: this.now(), updatedAt: this.now() };
+    this.projects.set(id, proj);
+    return proj;
+  }
+  async listProjects(userId: string) {
+    return [...this.projects.values()].filter((p) => p.userId === userId);
+  }
+  async getProject(id: string) {
+    return this.projects.get(id) ?? null;
+  }
+  async deleteProject(id: string) {
+    this.writes.push("deleteProject");
+    this.projects.delete(id);
+    this.deps.delete(id);
+    for (const [k, r] of this.results) if (r.projectId === id) this.results.delete(k);
+    for (const m of [...this.matches]) if (m.endsWith(`|${id}`)) this.matches.delete(m);
+    this.reports = this.reports.filter((r) => r.projectId !== id);
+  }
+  async replaceDependencies(projectId: string, deps: PackageRef[]) {
+    this.writes.push("replaceDependencies");
+    this.deps.set(projectId, [...deps]);
+  }
+  async getDependencies(projectId: string) {
+    return this.deps.get(projectId) ?? [];
+  }
+  async findProjectsUsingPackages(names: string[]) {
+    const set = new Set(names);
+    const out: { projectId: string; name: string; version: string }[] = [];
+    for (const [projectId, list] of this.deps) for (const d of list) if (set.has(d.name)) out.push({ projectId, ...d });
+    return out;
+  }
+
+  async getCheckResults(projectId: string) {
+    return [...this.results.values()].filter((r) => r.projectId === projectId);
+  }
+  async upsertCheckResult(r: StoredCheckResult) {
+    this.writes.push("upsertCheckResult");
+    this.results.set(`${r.projectId}|${r.packageName}|${r.installedVersion}`, r);
+  }
+  async deleteCheckResultsExcept(projectId: string, keys: string[]) {
+    this.writes.push("deleteCheckResultsExcept");
+    const keep = new Set(keys);
+    for (const [k, r] of this.results)
+      if (r.projectId === projectId && !keep.has(`${r.packageName}@${r.installedVersion}`)) this.results.delete(k);
+  }
+
+  async markAdvisoryMatch(feedItemId: number, projectId: string) {
+    this.writes.push("markAdvisoryMatch");
+    this.matches.add(`${feedItemId}|${projectId}`);
+  }
+  async listAdvisoryMatches(userId: string) {
+    const mine = new Set((await this.listProjects(userId)).map((p) => p.id));
+    const out = new Set<number>();
+    for (const m of this.matches) {
+      const [fid, pid] = m.split("|");
+      if (mine.has(pid!)) out.add(Number(fid));
+    }
+    return out;
+  }
+
+  async createReport(r: Omit<ReportRecord, "id" | "state" | "attempts" | "lastError" | "createdAt" | "sentAt">) {
+    this.writes.push("createReport");
+    if (this.reports.some((x) => x.dedupKey === r.dedupKey)) return null;
+    const rec: ReportRecord = { ...r, id: this.seq++, state: "pending", attempts: 0, lastError: null, createdAt: this.now(), sentAt: null };
+    this.reports.push(rec);
+    return rec;
+  }
+  async listUnsentReports(maxAttempts: number) {
+    return this.reports.filter((r) => r.state !== "sent" && r.attempts < maxAttempts);
+  }
+  async markReport(id: number, state: ReportState, error: string | null, at: string) {
+    this.writes.push("markReport");
+    const r = this.reports.find((x) => x.id === id);
+    if (!r) return;
+    r.state = state;
+    r.lastError = error;
+    r.attempts += 1;
+    if (state === "sent") r.sentAt = at;
+  }
+}

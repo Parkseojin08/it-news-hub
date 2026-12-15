@@ -1,0 +1,109 @@
+import type { FeedItem, KevEntry, PackageRef, PackageResult, ResultStatus } from "../types";
+
+export interface StoredFeedItem extends FeedItem {
+  id: number;
+  collectedAt: string;
+}
+
+/** 피드 정렬 키: 게시 시각(없으면 저장 시각, 밀리초) 내림차순 → 유형 순위(advisory 1, news 0) → id 내림차순 */
+export interface FeedCursor {
+  at: string; // ISO, 밀리초
+  rank: number;
+  id: number;
+}
+export const typeRank = (t: "advisory" | "news") => (t === "advisory" ? 1 : 0);
+export const sortAtOf = (f: { publishedAt: string | null; collectedAt: string }) =>
+  new Date(f.publishedAt ?? f.collectedAt).toISOString();
+/** a 가 b 보다 목록에서 뒤에 오면 true */
+export function isAfter(a: FeedCursor, b: FeedCursor): boolean {
+  if (a.at !== b.at) return a.at < b.at;
+  if (a.rank !== b.rank) return a.rank < b.rank;
+  return a.id < b.id;
+}
+
+export interface SourceStatus {
+  sourceId: string;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+}
+
+export interface Project {
+  id: string;
+  userId: string;
+  name: string;
+  notifyEmail: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredCheckResult {
+  projectId: string;
+  packageName: string;
+  installedVersion: string;
+  status: ResultStatus;
+  /** 마지막 점검 결과 전체 (화면 표시용). 설명은 OSV 원문. */
+  result: PackageResult;
+  /** "변경 필요" 로 바뀐 시점의 권장 버전 (해결 판정 기준) */
+  requiredVersion: string | null;
+  checkedAt: string;
+}
+
+export type ReportState = "pending" | "sent" | "failed";
+export interface ReportRecord {
+  id: number;
+  projectId: string;
+  packageName: string;
+  /** 같은 내용 중복 발송 방지 키 (프로젝트+패키지+버전+취약점 ID 목록) */
+  dedupKey: string;
+  toEmail: string | null;
+  payload: { projectName: string; packageName: string; version: string; vulnIds: string[]; recommended: string | null };
+  state: ReportState;
+  attempts: number;
+  lastError: string | null;
+  createdAt: string;
+  sentAt: string | null;
+}
+
+export interface Repo {
+  // 피드
+  /** 링크가 이미 있으면 저장하지 않는다. 새로 저장된 항목만 돌려준다. */
+  insertFeedItems(items: FeedItem[]): Promise<StoredFeedItem[]>;
+  /** 정렬 키 순서. cursor 가 있으면 그보다 뒤의 항목만 */
+  listFeedItems(q: { type?: "advisory" | "news"; limit: number; cursor?: FeedCursor }): Promise<StoredFeedItem[]>;
+
+  // KEV
+  replaceKev(entries: KevEntry[]): Promise<void>;
+  kevLookup(cveIds: string[]): Promise<Set<string>>;
+
+  // 출처 상태
+  getSourceStatuses(): Promise<Map<string, SourceStatus>>;
+  recordSourceAttempt(sourceId: string, at: string, error: string | null): Promise<void>;
+
+  // 회원 프로젝트
+  createProject(p: { userId: string; name: string; notifyEmail: string | null }): Promise<Project>;
+  listProjects(userId: string): Promise<Project[]>;
+  getProject(id: string): Promise<Project | null>;
+  /** 프로젝트와 의존성·점검 결과·해당 표시·보고 기록을 함께 지운다 */
+  deleteProject(id: string): Promise<void>;
+  replaceDependencies(projectId: string, deps: PackageRef[]): Promise<void>;
+  getDependencies(projectId: string): Promise<PackageRef[]>;
+  /** 패키지 이름으로 해당 패키지를 쓰는 회원 프로젝트 찾기 */
+  findProjectsUsingPackages(names: string[]): Promise<{ projectId: string; name: string; version: string }[]>;
+
+  getCheckResults(projectId: string): Promise<StoredCheckResult[]>;
+  upsertCheckResult(r: StoredCheckResult): Promise<void>;
+  /** keys: "name@version" 목록. 그 밖의 결과 행은 지운다 */
+  deleteCheckResultsExcept(projectId: string, keys: string[]): Promise<void>;
+
+  /** 권고-프로젝트 해당 표시 */
+  markAdvisoryMatch(feedItemId: number, projectId: string): Promise<void>;
+  listAdvisoryMatches(userId: string): Promise<Set<number>>;
+
+  // 보고 기록
+  /** dedupKey 가 이미 있으면 만들지 않고 null */
+  createReport(r: Omit<ReportRecord, "id" | "state" | "attempts" | "lastError" | "createdAt" | "sentAt">): Promise<ReportRecord | null>;
+  /** 아직 보내지 못했고 시도 횟수가 maxAttempts 미만인 기록 */
+  listUnsentReports(maxAttempts: number): Promise<ReportRecord[]>;
+  markReport(id: number, state: ReportState, error: string | null, at: string): Promise<void>;
+}

@@ -1,0 +1,18 @@
+{
+  "$comment": "출처별 수집 설정. intervalMinutes 는 명세의 주기 범위 안에서 고른 값이다 (1~6시간 출처는 180분). urlEnv 가 있으면 그 환경 변수를 기준 주소로 쓴다.",
+  "toleranceMinutes": 5,
+  "hackerNewsTopN": 30,
+  "sources": [
+    { "id": "github_advisory_npm", "name": "GitHub Advisory (npm)", "type": "advisory", "official": true, "kind": "github_advisory", "url": "https://api.github.com/advisories?ecosystem=npm&per_page=100", "intervalMinutes": 30 },
+    { "id": "hacker_news", "name": "Hacker News", "type": "news", "official": true, "kind": "hacker_news", "url": "https://hacker-news.firebaseio.com/v0", "intervalMinutes": 30 },
+    { "id": "geeknews", "name": "GeekNews", "type": "news", "official": true, "kind": "feed", "url": "https://feeds.feedburner.com/geeknews-feed", "intervalMinutes": 30 },
+    { "id": "cisa_kev", "name": "CISA KEV", "type": "advisory", "official": true, "kind": "cisa_kev", "url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json", "intervalMinutes": 180 },
+    { "id": "kisa_knvd", "name": "KISA KNVD", "type": "advisory", "official": true, "kind": "feed", "url": "https://knvd.krcert.or.kr/rss/security/notice", "intervalMinutes": 180 },
+    { "id": "openai_news", "name": "OpenAI News", "type": "news", "official": true, "kind": "feed", "url": "https://openai.com/news/rss.xml", "intervalMinutes": 180 },
+    { "id": "openai_release_notes", "name": "OpenAI Release Notes", "type": "news", "official": true, "kind": "feed", "url": "https://openai.com/products/release-notes/rss.xml", "intervalMinutes": 180 },
+    { "id": "claude_code_changelog", "name": "Claude Code Changelog", "type": "news", "official": true, "kind": "feed", "url": "https://code.claude.com/docs/en/changelog/rss.xml", "intervalMinutes": 180 },
+    { "id": "anthropic_news", "name": "Anthropic News", "type": "news", "official": false, "kind": "feed", "urlEnv": "RSSHUB_BASE_URL", "path": "/anthropic/news", "intervalMinutes": 360 },
+    { "id": "anthropic_research", "name": "Anthropic Research", "type": "news", "official": false, "kind": "feed", "urlEnv": "RSSHUB_BASE_URL", "path": "/anthropic/research", "intervalMinutes": 360 },
+    { "id": "anthropic_engineering", "name": "Anthropic Engineering", "type": "news", "official": false, "kind": "feed", "urlEnv": "RSSHUB_BASE_URL", "path": "/anthropic/engineering", "intervalMinutes": 360 }
+  ]
+}

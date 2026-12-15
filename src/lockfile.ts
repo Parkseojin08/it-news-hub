@@ -1,0 +1,96 @@
+import semver from "semver";
+import type { PackageRef } from "./types";
+
+export type LockParseResult =
+  | { ok: true; lockfileVersion: number; packages: PackageRef[]; skipped: PackageRef[] }
+  | { ok: false; code: "not_json" | "package_json" | "not_lockfile"; message: string };
+
+const MSG_NOT_LOCK =
+  "package-lock.json 형식이 아닙니다. 프로젝트 루트의 package-lock.json 파일을 올려 주세요 (npm install 로 생성됩니다).";
+const MSG_PACKAGE_JSON =
+  "package.json 만으로는 설치된 정확한 버전을 알 수 없습니다. 같은 폴더의 package-lock.json 파일을 올려 주세요.";
+
+function nameFromPath(path: string): string | null {
+  const idx = path.lastIndexOf("node_modules/");
+  if (idx < 0) return null;
+  return path.slice(idx + "node_modules/".length) || null;
+}
+
+/** 레지스트리에서 받은 정확한 버전만 점검 대상이다. git/file/link/url 등은 제외한다. */
+function isExactRegistryVersion(v: unknown): v is string {
+  return typeof v === "string" && semver.valid(v) !== null;
+}
+
+export function parseLockfile(text: string): LockParseResult {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { ok: false, code: "not_json", message: MSG_NOT_LOCK };
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return { ok: false, code: "not_lockfile", message: MSG_NOT_LOCK };
+  }
+  const obj = data as Record<string, unknown>;
+  const lv = obj.lockfileVersion;
+  if (typeof lv !== "number") {
+    const looksLikePackageJson =
+      "dependencies" in obj || "devDependencies" in obj || "scripts" in obj || "name" in obj;
+    return looksLikePackageJson
+      ? { ok: false, code: "package_json", message: MSG_PACKAGE_JSON }
+      : { ok: false, code: "not_lockfile", message: MSG_NOT_LOCK };
+  }
+
+  const found = new Map<string, PackageRef>();
+  const skipped = new Map<string, PackageRef>();
+  const add = (name: string | null, version: unknown) => {
+    if (!name) return;
+    const v = typeof version === "string" ? version : "";
+    const key = `${name}@${v}`;
+    if (isExactRegistryVersion(version)) found.set(key, { name, version });
+    else if (v) skipped.set(key, { name, version: v });
+  };
+
+  const packages = obj.packages;
+  if (lv >= 2 && packages && typeof packages === "object") {
+    for (const [path, entry] of Object.entries(packages as Record<string, any>)) {
+      if (path === "" || !entry || typeof entry !== "object") continue; // 루트 프로젝트
+      if (entry.link === true) continue; // 워크스페이스 링크
+      const name = typeof entry.name === "string" ? entry.name : nameFromPath(path);
+      add(name, entry.version);
+    }
+  } else if (obj.dependencies && typeof obj.dependencies === "object") {
+    // lockfileVersion 1: 중첩된 dependencies
+    const walk = (deps: Record<string, any>) => {
+      for (const [name, entry] of Object.entries(deps)) {
+        if (!entry || typeof entry !== "object") continue;
+        add(name, entry.version);
+        if (entry.dependencies && typeof entry.dependencies === "object") walk(entry.dependencies);
+      }
+    };
+    walk(obj.dependencies as Record<string, any>);
+  } else {
+    return { ok: false, code: "not_lockfile", message: MSG_NOT_LOCK };
+  }
+
+  const sort = (a: PackageRef, b: PackageRef) =>
+    a.name === b.name ? semver.compare(a.version, b.version) : a.name < b.name ? -1 : 1;
+  return {
+    ok: true,
+    lockfileVersion: lv,
+    packages: [...found.values()].sort(sort),
+    skipped: [...skipped.values()].sort((a, b) => (a.name + a.version < b.name + b.version ? -1 : 1)),
+  };
+}
+
+/** 클라이언트가 보낸 의존성 목록(재점검용) 검증 */
+export function validatePackageList(input: unknown): PackageRef[] | null {
+  if (!Array.isArray(input) || input.length > 20000) return null;
+  const out: PackageRef[] = [];
+  for (const p of input) {
+    if (!p || typeof p.name !== "string" || !isExactRegistryVersion(p.version)) return null;
+    if (p.name.length > 214) return null;
+    out.push({ name: p.name, version: p.version });
+  }
+  return out;
+}

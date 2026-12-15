@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="UTF-8"?><rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom" version="2.0">
+    <channel>
+        <title><![CDATA[Claude Code changelog]]></title>
+        <description><![CDATA[Release notes for Claude Code, including new features, improvements, and bug fixes by version.]]></description>
+        <link>https://code.claude.com/docs</link>
+        <generator>Mintlify</generator>
+        <lastBuildDate>Tue, 15 Dec 2026 00:10:25 GMT</lastBuildDate>
+        <atom:link href="https://code.claude.com/docs/en/changelog/rss.xml" rel="self" type="application/rss+xml"/>
+        <copyright><![CDATA[Claude Code Docs]]></copyright>
+        <docs>https://code.claude.com/docs</docs>
+        <item>
+            <title><![CDATA[2.1.347]]></title>
+            <link>https://code.claude.com/docs/en/changelog#2-1-347</link>
+            <guid isPermaLink="false">18ff40fbf316f20f</guid>
+            <pubDate>Tue, 15 Dec 2026 00:09:59 GMT</pubDate>
+            <content:encoded><![CDATA[<p><strong>Added</strong></p>
+<ul>
+<li>Added <code>/eval-builder</code> (beta on paid Claude plans) to test <code>/code-review</code> on your past pull requests and see if a <code>REVIEW.md</code> change helps</li>
+<li>Added a prompt to allow an action that auto mode blocked, shown when Claude stops without it. For a command in the terminal, press <code>ctrl+x y</code> to always allow it or <code>ctrl+x o</code> to allow it once</li>
+<li>Added a prompt in VS Code and background sessions before a conversation continues on a different account or organization than it started on (rolling out)</li>
+<li>Added a check on macOS, Linux and WSL that refuses to <code>rm</code> your home folder, the whole disk or a top-level system folder, even in a script; not on self-hosted runners or with a temporary config folder</li>
+<li>Added <code>/desktop</code> and <code>claude --desktop</code> for people signed in with an API key or a Console account; <code>/desktop</code> asks before it copies your session to Claude Desktop</li>
+<li>Added company sign-in through device management: set <code>inferenceIdpOidc</code> and <code>ANTHROPIC_BASE_URL</code> in managed settings, and people sign in through your identity provider with no <code>apiKeyHelper</code> script</li>
+<li>Added skills from MCP servers (beta) on Bedrock, Vertex, Foundry and other clouds, though not in <code>claude -p</code>, if an admin sets <code>disableDirectMcpSkills</code> to <code>false</code> in managed settings</li>
+<li>Added MCP tasks (long-running tool calls) in forks, in subagents in VS Code and Claude Desktop, and in both apps on Bedrock, Vertex and Foundry; <code>CLAUDE_CODE_DISABLE_MCP_TASKS=1</code> turns them off</li>
+<li>Added a warning in the last 7 days before an Enterprise Admin Console sign-in expires: at startup, on stderr in <code>claude -p</code>, and as a date in <code>claude auth status</code></li>
+<li>Added retries to OpenTelemetry exports over HTTP when the collector can't be reached, and support for IPv6 addresses and <code>user:password@</code> in endpoints</li>
+<li>Added search to Claude's Artifact tool, so that it can find your artifacts by title</li>
+<li>Added a warning when removing a plugin marketplace or running <code>claude plugin prune</code> can't delete a plugin's saved options or secrets</li>
+<li>Added a warning to <code>/logout</code> and <code>claude auth logout</code> that names the MCP server logins that could not be revoked</li>
+<li>Self-hosted runner: Added secret rotation without a restart: the orchestrator picks up a new secret from <code>--environment-secret-file</code></li>
+<li>Self-hosted runner: Added a log warning and two <code>/metrics</code> gauges for low memory on Linux, and <code>connected</code> and <code>last_error</code> in <code>GET /healthz</code>, which show why a runner isn't polling</li>
+<li>[VSCode] Added a "Show older messages" button that brings back earlier messages in reopened compacted sessions and in very long ones</li>
+<li>[VSCode] Added the <code>claudeCode.transcriptWidth</code> setting (narrow, medium or wide) for the new look, which now uses more of a wide tab by default</li>
+<li>[VSCode] Added to the new look: a Delete button in a chat's session history (anthropics/claude-code#91945), and the minutes left on the prompt cache (anthropics/claude-code#115157)</li>
+<li>[Claude Code on the web] Added an Owner setting on Team and Enterprise plans that turns off personal cloud environments, so members can start new sessions only in ones shared with the organization</li>
+<li>[Claude Code on the web] Added a "Download all" button for when Claude sends you several files at once in a cloud session</li>
+</ul>
+<p><strong>Changed</strong></p>
+<ul>
+<li>Changed (breaking) <code>CLAUDE_CONFIG_DIR</code>: when it's set, <code>~/.claude</code> instructions stop loading. To keep them, add <code>@~/.claude/CLAUDE.md</code> to its <code>CLAUDE.md</code> and link its <code>rules</code> to <code>~/.claude/rules</code></li>
+<li>Changed (breaking) TLS to refuse trusted root and intermediate certificates that aren't marked as a certificate authority, or that are limited to another use. Reissue them and remove old copies</li>
+<li>Changed (breaking) Bash allow rules such as <code>Bash(rm *)</code> and <code>Bash(sed *)</code> to no longer cover those commands when <code>xargs</code> runs them: they now ask, or are refused in <code>claude -p</code></li>
+<li>Changed (breaking) Agent SDK apps and Claude Code GitHub Actions: read-only Bash commands with shell syntax, such as <code>$</code> or brackets, now need the app's permission or a <code>Bash</code> allow rule</li>
+<li>Changed plan mode to ask you more often before it plans, where what you want is unclear</li>
+<li>Changed <code>/remote-control &#x3C;message></code> to turn Remote Control on and send the message to Claude; to name the session, use <code>/rename</code>. <code>/remote-control off</code> now turns it off</li>
+<li>Changed <code>claude remote-control --only-plugins claude-science</code>: root can use it with <code>--dangerously-skip-sandbox</code>, it asks about GPUs where there's a job scheduler, and most updates don't make it ask</li>
+<li>Changed a <code>$N</code> written after one or two capitals, such as <code>ID$1</code>, to stay as written in skills and commands; use <code>$ARGUMENTS[1]</code> instead</li>
+<li>Changed <code>/logout</code> and <code>claude auth logout</code> to ask MCP servers to revoke recently used logins where possible; some servers also sign you out on your other computers</li>
+<li>Changed <code>/code-review</code> with no target to review only the current branch of a Graphite or git-town stack. For all of it: <code>/code-review origin/main...HEAD plus uncommitted changes</code></li>
+<li>Changed <code>/code-review</code>'s findings: ones about security or your <code>REVIEW.md</code> are labeled, and "Important" is gone, because any finding with no label is important</li>
+<li>Changed recovery from unexplained 400 errors behind gateways and on Bedrock, Vertex and Foundry: Claude Code retries once, then turns off optional API features until <code>/clear</code></li>
+<li>Changed Bedrock, Google Cloud and Claude apps gateway requests to carry one more beta header. If a proxy refuses it, let it through, or drop them all with <code>CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1</code></li>
+<li>Changed the wait for a first response on custom base URLs, gateways, Bedrock, Vertex and Foundry to end at 5 minutes instead of 5 to 6. To wait longer, raise <code>CLAUDE_STREAM_IDLE_TIMEOUT_MS</code></li>
+<li>Changed files that Claude saves from connectors and the web, when you're signed in to Claude: only you can read them on macOS and Linux, and macOS and Windows mark them as downloaded</li>
+<li>Changed Claude's <code>PATH</code> for the new <code>rm</code> check: if Bazel 8 or earlier rebuilds as you and Claude take turns, set <code>--action_env=PATH=&#x3C;your PATH></code> and <code>--host_action_env=PATH=&#x3C;your PATH></code> in its config</li>
+<li>Changed OpenTelemetry <code>claude_code.llm_request</code> spans: <code>gen_ai.request.model</code> drops the <code>[1m]</code> tag, and <code>gen_ai.response.id</code> is now the message ID, absent on failed requests</li>
+<li>Changed gateway hint headers: teammates in tmux or iTerm2 panes now send <code>x-claude-code-request-class: subagent</code> instead of <code>main</code></li>
+<li>Changed mods to keep routine lines, such as loads and reloads, out of the transcript; failures still show</li>
+<li>Self-hosted runner: Changed (breaking) sessions with <code>--nested-model-access</code> and server-managed settings: an older Claude Code started inside one is refused. Update it, or turn the option off</li>
+</ul>]]></content:encoded>
+        </item>
+<item>
+            <title><![CDATA[2.1.346]]></title>
+            <link>https://code.claude.com/docs/en/changelog#2-1-346</link>
+            <guid isPermaLink="false">289e2da24701cf15</guid>
+            <pubDate>Sat, 12 Dec 2026 00:09:59 GMT</pubDate>
+            <content:encoded><![CDATA[<p><strong>Added</strong></p>
+<ul>
+<li>Added <code>sandbox.allowNewRepositories</code> for macOS: with it on, sandboxed commands can clone or create git repositories inside your project</li>
+<li>Added a warning to <code>claude plugin uninstall</code> and <code>/plugin</code> when a plugin's saved options or secrets may not have been deleted, with what to do next</li>
+<li>Added <code>OTEL_LOG_SYSTEM_PROMPTS</code>, which puts custom and appended system prompts on OpenTelemetry trace spans in terminal and SDK sessions; off by default</li>
+<li>Added <code>error.type</code>, request settings and tool names to OpenTelemetry spans. Failed turns now have the status error, so check dashboards and alerts that count it</li>
+<li>Added <code>cc_entrypoint</code>, the name of the Claude Code app in use, to <code>metadata.user_id</code> in requests through an LLM gateway; <code>CLAUDE_CODE_ATTRIBUTION_HEADER=0</code> leaves it out</li>
+<li>Self-hosted runner: Added a daily log warning, from 30 days before the environment secret expires, and a metric with its expiry time</li>
+<li>Self-hosted runner: Added <code>claude_code_self_hosted_runner_session_queue_wait_seconds</code>, how long sessions waited for a runner, to each runner's <code>/metrics</code></li>
+<li>Self-hosted runner: Added a log line that says what to do when a session can't start because git has no credentials</li>
+<li>[VSCode] Added support for MCP servers that ask you to open a link, such as a sign-in page, and for their forms in the panel's old look</li>
+</ul>
+<p><strong>Changed</strong></p>
+<ul>
+<li>Changed auto mode to check Claude's edits to scripts that your <code>PreToolUse</code> and <code>PermissionRequest</code> hooks run</li>
+<li>Changed <code>claude -p</code> with text or JSON output to exit with status 1, not 0, when a skill or custom command can't build its prompt, such as when its shell command fails</li>
+<li>Changed <code>claude mcp get</code> to hide secret header and environment values, such as <code>Authorization</code> tokens; scripts that read them now get <code>[REDACTED]</code></li>
+<li>Changed results of background MCP tools over 50,000 characters to be saved to a file, to use less context; a tool can raise this with <code>anthropic/maxResultSizeChars</code></li>
+<li>Changed the sandbox on macOS and Linux to keep Claude Code's own program read-only; if your project installs Claude Code or the Agent SDK, run <code>npm ci</code> or update that package outside the sandbox</li>
+<li>Changed <code>OTEL_LOG_TOOL_DETAILS</code> to also put the names of the tools offered to the model on OpenTelemetry trace spans</li>
+<li>Changed <code>claude plugin validate</code> to report files in a plugin's <code>bin/</code> folder as a note, not a warning, so <code>--strict</code> no longer fails on them</li>
+<li>Changed Bedrock on AWS GovCloud, where <code>ANTHROPIC_BEDROCK_BASE_URL</code> names its host, to show long file writes as they're made; <code>CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING=0</code> turns it off</li>
+<li>Linux: Changed (breaking) the sandbox to start your system's <code>bwrap</code> and <code>socat</code> even if others come first on <code>PATH</code>; managed <code>sandbox.bwrapPath</code> and <code>sandbox.socatPath</code> pick others</li>
+<li>[VSCode] Changed a turn that a window reload interrupts to go on in the mode you sent it in, instead of in Manual</li>
+<li>[VSCode] Changed the usage bars to warn at the same percentages as claude.ai</li>
+</ul>]]></content:encoded>
+        </item>
+<item>
+            <title><![CDATA[2.1.345]]></title>
+            <link>https://code.claude.com/docs/en/changelog#2-1-345</link>
+            <guid isPermaLink="false">34ee335819c1f02a</guid>
+            <pubDate>Thu, 10 Dec 2026 22:11:56 GMT</pubDate>
+            <content:encoded><![CDATA[<p><strong>Added</strong></p>
+<ul>
+<li>Added a way to resume workflows that failed or that you stopped: press <code>p</code> in <code>/workflows</code>. Agents that had finished don't run again</li>
+<li>Added Shift-click to select text in fullscreen mode without dragging. Click the start, then Shift-click the end. Works in terminals that pass Shift-clicks to Claude Code</li>
+<li>Added a notice for subscribers that fast mode draws from usage credits: at startup when it's on, and in <code>/fast</code></li>
+<li>Added automatic model switching for messages that safeguards flag as cryptanalysis: Fable 5.2 switches to Fable 5.1, and Opus 5.5 to Opus 5</li>
+<li>Added Workforce Identity (Vertex AI) and Microsoft Entra ID (Foundry) sign-in to <code>/login</code>, for organizations managed in Anthropic's Enterprise Admin Console; it replaces gcloud or az</li>
+<li>Added <code>permissions.webFetchAllowRulesSkipAsk</code> to managed settings: Claude then fetches the sites that you allow without asking, even if a rule makes it ask about all others</li>
+<li>Added the managed setting <code>sandbox.allowManagedExcludedCommandsOnly</code>: with it, only admins can exclude commands from the sandbox</li>
+<li>Added <code>model</code> and <code>context_window.context_window_size</code> to what tool, permission and Stop hooks receive</li>
+<li>Added to OpenTelemetry: <code>canonical_model</code>, which names a model the same way on every provider, each request's cost and context window size, and an event for plugins that don't load</li>
+<li>Added warnings on Bedrock and Vertex when your region settings don't fit your model, or when only some of your model settings have <code>[1m]</code></li>
+<li>Self-hosted runner: Added log lines and metrics on how long each step of a session's start takes, and on tool calls that a failing <code>PreToolUse</code> hook didn't check</li>
+<li>Self-hosted runner: Added warnings when Anthropic stops trying to start a runner for a session, and when <code>--exec-path</code> names a file that can't be run</li>
+<li>[VSCode] Added tools that let Claude see your recent terminal commands with their output, and list your open tabs; permission rules can make each ask, or turn it off</li>
+<li>[Claude Code on the web] Added a message box to a running subagent's panel in most new cloud and Remote Control sessions (Remote Control needs Claude Code v2.1.339 or later)</li>
+<li>[Claude Code on the web] Added a "Retry on any runner" option for admins when a queued session in a self-hosted environment is being kept off runners that already failed it</li>
+<li>[Remote Control] Added the Fast mode switch to the model menu at claude.ai/code, shown in sessions where fast mode is available (requires Claude Code v2.1.340 or later)</li>
+</ul>
+<p><strong>Changed</strong></p>
+<ul>
+<li>Changed plan mode: Claude now decides whether to use Explore and Plan agents, and suggests plan mode only when the right approach is unclear</li>
+<li>Changed what happens after Claude asks you a question: other actions that it had planned in the same reply no longer run, and Claude decides again with your answer</li>
+<li>Changed auto memory: Claude can again act on a go-ahead that you asked it to remember, such as "always push after you commit", without asking each time</li>
+<li>Changed <code>/release-notes</code> to <code>/changelog</code>, which shows what's new since your last update and can be searched; the old name still works</li>
+<li>Changed <code>claude login</code> and <code>claude logout</code> to point you to <code>claude auth login</code> and <code>claude auth logout</code>, instead of starting a session</li>
+<li>Changed auto mode to ignore approvals from hooks of skills, commands and agents; hooks in your settings and plugins can still approve</li>
+<li>Changed auto mode to check sandboxed Bash commands like any other: <code>sandbox.autoAllowBashIfSandboxed</code> no longer approves them, and an ask rule on all of <code>Bash</code> asks for them too</li>
+<li>Changed <code>/model</code> on Bedrock and Vertex to also list versions older than one pinned with a setting such as <code>ANTHROPIC_DEFAULT_OPUS_MODEL</code>; use <code>modelPicker</code> to set your own list</li>
+<li>Changed macOS managed preferences profiles: <code>cleanupPeriodDays</code> and <code>desktopSessionCleanupPeriodDays</code> under <code>Settings</code> are ignored again, as before 2.1.341. Set them outside <code>Settings</code></li>
+<li>Changed computer use on macOS: when you type a new prompt, Claude can again use the apps that you allowed in the last 24 hours</li>
+<li>Changed the sandbox to look for <code>@anthropic-ai/sandbox-runtime</code> on your PATH; if Java tools lose the network, reinstall it with <code>--prefix ~/.npm-global</code></li>
+<li>Changed (breaking, since 2.1.283) managed <code>sandbox</code> settings that hold an invalid value: they're no longer ignored, and can restrict commands or stop startup. <code>claude doctor</code> lists most such values</li>
+<li>Changed for Workforce Identity admins: before people update, register the redirect address that ends in <code>/gateway-sign-in/callback</code> with your identity provider, or they can't sign in</li>
+<li>Changed for Claude Desktop admins: when only <code>allowedWorkspaceFolders</code> turns the sandbox on, sandboxed commands in the Code tab can again read saved SSH and cloud logins</li>
+<li>Windows: Changed <code>claude purge</code> to leave data in place and exit with status 1 in a few setups, such as <code>~/.claude</code> linked to a network share; its output lists what to delete by hand</li>
+<li>Self-hosted runner: Changed resumed sessions on a kept disk with <code>--push-outcome-on-release</code>: old copies of files can undo a teammate's work when you commit. Use a new disk for each session</li>
+<li>Self-hosted runner: Changed (breaking) what Claude Code passes to git. If you put your own <code>git</code> script in git's place and it blocks what it doesn't know, sessions and plugin installs can fail</li>
+<li>Self-hosted runner: Changed (breaking) who can edit a runner's <code>--base-dir</code> on macOS and Linux: other sandboxed sessions must start in it, or allow it in user or managed settings</li>
+<li>Self-hosted runner: Changed (breaking) runners with <code>--hooks-dir</code>: the runner or a session can now fail to start if that folder hangs or errors for 60 seconds</li>
+<li>Self-hosted runner: Changed (breaking, in 2.1.283) a wrapper's <code>--system-prompt</code> or <code>--append-system-prompt</code> text to add to the server's prompt. To replace it, use the flag's <code>-file</code> form</li>
+<li>Self-hosted runner: Changed (breaking, since 2.1.283) Anthropic-managed git behind a proxy that inspects TLS: set <code>GIT_SSL_CAINFO</code> to its CA file, since <code>GIT_SSL_NO_VERIFY</code> may no longer be enough</li>
+<li>Self-hosted runner: Changed <code>--push-outcome-on-release</code>: a slow push can hold its session for up to 15 minutes. Give a runner at least 110 seconds to stop</li>
+<li>Self-hosted runner: Changed on-demand runners: they keep trying to register, and <code>/healthz</code> doesn't answer meanwhile. Give a liveness probe two minutes or more</li>
+<li>Self-hosted runner: Changed background hooks in the host's <code>settings.json</code> to run even if a project lists the same hook; list it in one place, or it can run twice</li>
+<li>Self-hosted runner: Changed log lines that your alerts may match: look for <code>account workload drained</code> when a runner exits, and for <code>RefreshToken call:</code> and <code>IssueSessionToken call:</code></li>
+<li>[Claude Tag] Changed Claude Tag in Slack from beta to generally available on Team and Enterprise plans</li>
+</ul>]]></content:encoded>
+        </item>
+    </channel>
+</rss>

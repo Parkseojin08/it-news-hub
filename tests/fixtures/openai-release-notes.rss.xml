@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?><rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom" version="2.0">
+    <channel>
+        <title><![CDATA[OpenAI Release Notes]]></title>
+        <description><![CDATA[Product and platform updates from OpenAI]]></description>
+        <link>https://openai.com/products/release-notes</link>
+        <generator>OpenAI</generator>
+        <lastBuildDate>Tue, 15 Dec 2026 00:35:47 GMT</lastBuildDate>
+        <atom:link href="https://openai.com/products/release-notes/rss.xml" rel="self" type="application/rss+xml"/>
+        <item>
+            <title><![CDATA[GPT-6.3 Astra in ChatGPT, Codex, and the API]]></title>
+            <description><![CDATA[GPT-6.3 Astra is available in the Responses API and Chat Completions for complex coding, visual design, and research. In the Responses API, you can send audio directly and ask about speech or other sounds without transcribing the recording first. We’re rolling out GPT-6.3 Astra with improvements to coding, visual design, and analysis. You can ask Astra to turn a sketch into a website that works on phones and desktops, or compare two reports and explain where the evidence differs. In Codex, Astra can follow your project’s conventions and test the changes it makes. Access rolls out in stages to eligible Plus, Pro, Business, Enterprise, and Edu accounts. Open Work and choose GPT-6.3 Astra from the model picker. In Codex, choose the model in the app or use /model in the CLI. On Plus and Pro, GPT-6.3 Astra can replace a saved GPT-6.2 Astra selection in Work. An existing conversation may still show GPT-6.2 Astra, especially on mobile - check the model picker to see if you can switch. Audio Understanding with GPT‑6.3 Astra is rolling out to ChatGPT Work and Codex Plus, Pro, Business, and Enterprise plans. Access to audio can differ between Work and Codex. In ChatGPT Work or Codex on the ChatGPT desktop app, start a new conversation with GPT‑6.3 Astra and attach an audio file. Try asking, “Where does background noise make the conversation hard to follow?” If two people talk over each other, ask Astra to listen to that exchange again. If you have access to Video Understanding, attach a screen recording and ask what changed on screen just before an alert sounded. Include a timestamp to help Astra find the moment. Check important details against the original recording.]]></description>
+            <link>https://openai.com/products/release-notes#CL-20261211-APIP-665</link>
+            <guid isPermaLink="false">https://openai.com/products/release-notes#CL-20261211-APIP-665</guid>
+            <category><![CDATA[chatgpt]]></category>
+            <pubDate>Fri, 11 Dec 2026 00:00:00 GMT</pubDate>
+        </item>
+<item>
+            <title><![CDATA[Video understanding for GPT-6.3 Astra]]></title>
+            <description><![CDATA[Use the video understanding tool (video_read) in the Responses API to let GPT-6.3 Astra choose which parts of a video to inspect. It can revisit a segment to sample more frames or listen to the audio. With GPT-6.3 Astra, you can ask about what you see and hear in an uploaded video. Try attaching a screen recording and asking what changed on screen just before an alert sounded. Include a timestamp and check important details against the original recording. Analysis can be incomplete or inaccurate, and audio support varies by model and client. Video Understanding is available in ChatGPT Work and Codex to eligible users on Plus, Pro, Business, and Enterprise plans. Access to audio and video analysis can differ between Work and Codex, even on the same account. In a managed workspace, access can also depend on your workspace settings.]]></description>
+            <link>https://openai.com/products/release-notes#CL-20261211-APIP-666</link>
+            <guid isPermaLink="false">https://openai.com/products/release-notes#CL-20261211-APIP-666</guid>
+            <category><![CDATA[chatgpt]]></category>
+            <pubDate>Fri, 11 Dec 2026 00:00:00 GMT</pubDate>
+        </item>
+<item>
+            <title><![CDATA[Persistent reasoning in the Responses API]]></title>
+            <description><![CDATA[Persistent reasoning is now in beta in the Responses API. Give GPT-6.3 Astra a goal and up to 24 hours per turn to use tools, check its work, and try another approach.]]></description>
+            <link>https://openai.com/products/release-notes#CL-20261211-APIP-667</link>
+            <guid isPermaLink="false">https://openai.com/products/release-notes#CL-20261211-APIP-667</guid>
+            <category><![CDATA[api_platform]]></category>
+            <pubDate>Fri, 11 Dec 2026 00:00:00 GMT</pubDate>
+        </item>
+    </channel>
+</rss>

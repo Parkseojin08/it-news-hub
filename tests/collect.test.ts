@@ -1,0 +1,70 @@
+import { describe, expect, test } from "bun:test";
+import { runCollection, isDue } from "../src/collect";
+import type { SourceConfig } from "../src/collectors";
+import { MemoryRepo } from "../src/db/memoryRepo";
+import { fixtureJson, fixtureText, json, mockFetch, text } from "./helpers";
+
+const SOURCES: SourceConfig[] = [
+  { id: "geeknews", name: "GeekNews", type: "news", official: true, kind: "feed", url: "https://feeds.example/geeknews", intervalMinutes: 30 },
+  { id: "openai_news", name: "OpenAI News", type: "news", official: true, kind: "feed", url: "https://feeds.example/openai", intervalMinutes: 180 },
+  { id: "kev", name: "KEV", type: "advisory", official: true, kind: "cisa_kev", url: "https://feeds.example/kev", intervalMinutes: 180 },
+  { id: "broken", name: "Broken", type: "news", official: true, kind: "feed", url: "https://feeds.example/broken", intervalMinutes: 30 },
+  { id: "anthropic_news", name: "Anthropic", type: "news", official: false, kind: "feed", urlEnv: "RSSHUB_BASE_URL", path: "/anthropic/news", intervalMinutes: 360 },
+];
+
+const routes = () =>
+  mockFetch((url) => {
+    if (url === "https://feeds.example/geeknews") return text(fixtureText("geeknews.atom.xml"));
+    if (url === "https://feeds.example/openai") return text(fixtureText("openai-news.rss.xml"));
+    if (url === "https://feeds.example/kev") return json(fixtureJson("kev.json"));
+    if (url === "https://feeds.example/broken") return text("<html>Just a moment...</html>", 403);
+    return undefined;
+  });
+
+describe("수집 (T-17~T-19)", () => {
+  test("출처 하나가 실패해도 나머지는 저장, 실패 이유와 성공 시각 기록", async () => {
+    const repo = new MemoryRepo();
+    const s = await runCollection({ repo, fetch: routes(), env: {}, sources: SOURCES });
+    const by = Object.fromEntries(s.sources.map((r) => [r.sourceId, r]));
+    expect(by.geeknews!.status).toBe("ok");
+    expect(by.geeknews!.inserted).toBe(3);
+    expect(by.openai_news!.inserted).toBe(3);
+    expect(by.kev!.inserted).toBe(3);
+    expect(by.broken!.status).toBe("failed");
+    expect(by.anthropic_news!.status).toBe("failed"); // RSSHUB_BASE_URL 없음
+    expect(by.anthropic_news!.error).toContain("RSSHUB_BASE_URL");
+    expect(repo.feed.length).toBe(9);
+    expect(repo.kev.size).toBe(3);
+    expect(repo.sources.get("broken")!.lastSuccessAt).toBeNull();
+    expect(repo.sources.get("broken")!.lastError).toContain("403");
+    expect(repo.sources.get("geeknews")!.lastSuccessAt).not.toBeNull();
+  });
+
+  test("같은 링크는 한 번만 저장 (utm 차이 포함)", async () => {
+    const repo = new MemoryRepo();
+    await runCollection({ repo, fetch: routes(), env: {}, sources: SOURCES, only: ["geeknews"] });
+    const s2 = await runCollection({ repo, fetch: routes(), env: {}, sources: SOURCES, only: ["geeknews"] });
+    expect(s2.sources[0]!.inserted).toBe(0);
+    await repo.insertFeedItems([
+      { title: "dup", link: "https://news.hada.io/topic?id=39011&utm_source=other", source: "geeknews", publishedAt: null, type: "news" },
+    ]);
+    expect(repo.feed.length).toBe(3);
+    expect(repo.feed.every((f) => !f.link.includes("utm_"))).toBe(true);
+  });
+
+  test("주기가 지나지 않은 출처는 건너뛰고, 실패한 출처는 다음 호출에 다시 시도", async () => {
+    const repo = new MemoryRepo();
+    const t0 = new Date("2026-12-15T00:07:00Z");
+    await runCollection({ repo, fetch: routes(), env: {}, sources: SOURCES }, t0);
+    // 성공 시각은 실제 시각으로 기록되므로, 판단 함수로 직접 확인한다
+    const st = await repo.getSourceStatuses();
+    const now = new Date(Date.parse(st.get("geeknews")!.lastSuccessAt!) + 26 * 60000);
+    expect(isDue(SOURCES[0]!, st.get("geeknews"), now, 5)).toBe(true); // 30-5 = 25분 지남
+    expect(isDue(SOURCES[1]!, st.get("openai_news"), now, 5)).toBe(false);
+    expect(isDue(SOURCES[3]!, st.get("broken"), now, 5)).toBe(true); // 성공한 적 없음
+    const s2 = await runCollection({ repo, fetch: routes(), env: {}, sources: SOURCES });
+    const by = Object.fromEntries(s2.sources.map((r) => [r.sourceId, r.status]));
+    expect(by.openai_news).toBe("skipped_not_due");
+    expect(by.broken).toBe("failed");
+  });
+});

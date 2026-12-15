@@ -1,0 +1,285 @@
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { Scalar } from "@scalar/hono-api-reference";
+import { bodyLimit } from "hono/body-limit";
+import { cors } from "hono/cors";
+import sourcesConfig from "../config/sources.json";
+import { safeEqual, type Authenticator, type AuthUser } from "./auth";
+import { Classifier } from "./classify";
+import { runCollection } from "./collect";
+import { sortAtOf, typeRank, type FeedCursor, type Repo, type StoredFeedItem } from "./db/repo";
+import type { FetchLike } from "./http";
+import { parseLockfile, validatePackageList } from "./lockfile";
+import { saveProjectLock } from "./projects";
+import type { MailAdapter, ReportPolicy } from "./report/interfaces";
+import { scanPackages } from "./scan";
+import * as R from "./api/routes";
+
+export interface AppDeps {
+  repo: Repo;
+  fetch: FetchLike;
+  env: Record<string, string | undefined>;
+  authenticate: Authenticator | null;
+  classifier?: Classifier;
+  mailAdapter?: MailAdapter | null;
+  reportPolicy?: ReportPolicy | null;
+}
+
+type Vars = { Variables: { user: AuthUser | null } };
+
+export function createApp(deps: AppDeps) {
+  // RSSHub lib/api 처럼 OpenAPIHono + createRoute 로 라우트를 등록하고 문서를 함께 만든다.
+  // 스키마 검증에 실패하면 다른 오류와 같은 형식 {error} 으로 400 을 준다.
+  const app = new OpenAPIHono<Vars>({
+    defaultHook: (result, c) => {
+      if (!result.success) {
+        const first = result.error.issues[0];
+        const where = first?.path?.length ? `${first.path.join(".")}: ` : "";
+        return c.json({ error: `요청 형식이 올바르지 않습니다 (${where}${first?.message ?? "invalid"})` }, 400);
+      }
+    },
+  });
+  // 상태 코드가 여러 개인 핸들러에서 응답 타입 추론을 맞추기 위한 도우미
+  const send = (c: any, body: unknown, status = 200): never => c.json(body, status) as never;
+  const classifier = deps.classifier ?? new Classifier();
+  const origins = (deps.env.WEB_ORIGIN ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+
+  app.use("/api/*", cors({ origin: origins.length ? origins : "*", allowHeaders: ["authorization", "content-type"], allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"] }));
+  app.use("/api/*", bodyLimit({ maxSize: 15 * 1024 * 1024, onError: (c) => c.json({ error: "파일이 너무 큽니다 (15MB 이하)" }, 413) }));
+
+  // 로그인은 선택이다. 토큰이 있으면 사용자를 붙인다.
+  app.use("/api/*", async (c, next) => {
+    c.set("user", null);
+    const h = c.req.header("authorization");
+    if (h?.startsWith("Bearer ") && deps.authenticate) {
+      c.set("user", await deps.authenticate(h.slice(7)).catch(() => null));
+    }
+    await next();
+  });
+
+  const scanDeps = { fetch: deps.fetch, kevLookup: (c: string[]) => deps.repo.kevLookup(c) };
+
+  app.openapi(R.healthRoute, (c) => c.json({ ok: true }, 200));
+
+  // ── 버전 점검 (비회원·회원 공통). 아무것도 저장하지 않는다. ──
+  app.openapi(R.scanLockfileRoute, async (c) => {
+    const body = c.req.valid("json");
+    const parsed = parseLockfile(body.content);
+    if (!parsed.ok) return send(c, { error: parsed.message, code: parsed.code }, 422);
+    const results = await scanPackages(parsed.packages, scanDeps);
+    return send(c, { packages: parsed.packages, skipped: parsed.skipped, results });
+  });
+
+  // 브라우저에 저장한 의존성 목록 재점검, 또는 "확인 실패" 패키지 재시도
+  app.openapi(R.scanRoute, async (c) => {
+    const pkgs = validatePackageList(c.req.valid("json").packages);
+    if (!pkgs) return send(c, { error: "packages 형식이 올바르지 않습니다 ([{name, version}], 정확한 semver)" }, 400);
+    return send(c, { results: await scanPackages(pkgs, scanDeps) });
+  });
+
+  // ── 피드 (필터 바: 유형·영역) ──
+  const encodeCursor = (c: FeedCursor) => Buffer.from(JSON.stringify(c)).toString("base64url");
+  const decodeCursor = (s: string): FeedCursor | null => {
+    try {
+      const v = JSON.parse(Buffer.from(s, "base64url").toString("utf8"));
+      if (typeof v?.at !== "string" || Number.isNaN(Date.parse(v.at)) || !Number.isInteger(v.rank) || !Number.isInteger(v.id)) return null;
+      return { at: new Date(v.at).toISOString(), rank: v.rank, id: v.id };
+    } catch {
+      return null;
+    }
+  };
+
+  app.openapi(R.feedRoute, async (c) => {
+    const q = c.req.valid("query");
+    const type = q.type;
+    const limit = Math.min(Math.max(Number(q.limit ?? 50) || 50, 1), 200);
+    const known = new Set(classifier.areas.map((a) => a.id));
+    const areaFilter = (q.areas ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (areaFilter.some((a) => !known.has(a))) return send(c, { error: "알 수 없는 영역입니다" }, 400);
+    let cursor: FeedCursor | undefined;
+    if (q.cursor) {
+      const d = decodeCursor(q.cursor);
+      if (!d) return send(c, { error: "cursor 가 올바르지 않습니다" }, 400);
+      cursor = d;
+    }
+
+    // 영역은 읽을 때 계산하므로, 영역 필터가 있으면 묶음 단위로 더 읽어 채운다 (최대 10묶음)
+    const BATCH = areaFilter.length ? 200 : limit;
+    const picked: { it: StoredFeedItem; areas: string[] }[] = [];
+    let next: FeedCursor | null = null;
+    for (let round = 0; round < 10; round++) {
+      const batch = await deps.repo.listFeedItems({ type: type as any, limit: BATCH, cursor });
+      for (const it of batch) {
+        const areas = classifier.classify({ title: it.title, packages: it.advisory?.packages });
+        cursor = { at: sortAtOf(it), rank: typeRank(it.type), id: it.id };
+        if (!areaFilter.length || areas.some((a) => areaFilter.includes(a))) picked.push({ it, areas });
+        if (picked.length === limit) break;
+      }
+      if (picked.length === limit) {
+        next = cursor ?? null;
+        break;
+      }
+      if (batch.length < BATCH) {
+        next = null; // 끝까지 읽음
+        break;
+      }
+      next = cursor ?? null; // 10묶음을 다 읽어도 덜 찼으면 이어서 읽을 위치를 준다
+    }
+
+    const user = c.get("user");
+    const mine = user ? await deps.repo.listAdvisoryMatches(user.id) : new Set<number>();
+    return send(c, {
+      areas: classifier.areas,
+      types: [
+        { id: "advisory", label: "보안 권고" },
+        { id: "news", label: "뉴스" },
+      ],
+      items: picked.map(({ it, areas }) => ({
+        id: it.id,
+        type: it.type,
+        title: it.title,
+        link: it.link,
+        source: it.source,
+        publishedAt: it.publishedAt,
+        areas,
+        packages: it.advisory?.packages ?? [],
+        myProject: it.type === "advisory" && mine.has(it.id),
+      })),
+      nextCursor: next ? encodeCursor(next) : null,
+    });
+  });
+
+  app.openapi(R.sourcesRoute, async (c) => {
+    const st = await deps.repo.getSourceStatuses();
+    return send(c, {
+      sources: sourcesConfig.sources.map((s) => ({
+        id: s.id,
+        name: s.name,
+        type: s.type,
+        official: s.official,
+        intervalMinutes: s.intervalMinutes,
+        lastSuccessAt: st.get(s.id)?.lastSuccessAt ?? null,
+        lastAttemptAt: st.get(s.id)?.lastAttemptAt ?? null,
+        lastError: st.get(s.id)?.lastError ?? null,
+      })),
+    });
+  });
+
+  // ── 수집 (GitHub Actions 예약 실행이 호출) ──
+  app.openapi(R.collectRoute, async (c) => {
+    const expected = deps.env.COLLECT_TOKEN;
+    const got = c.req.header("x-collect-token") ?? "";
+    if (!expected || !safeEqual(got, expected)) return send(c, { error: "unauthorized" }, 401);
+    const summary = await runCollection({
+      repo: deps.repo,
+      fetch: deps.fetch,
+      env: deps.env,
+      mailAdapter: deps.mailAdapter ?? null,
+      reportPolicy: deps.reportPolicy ?? null,
+    });
+    return send(c, summary);
+  });
+
+  // ── 회원: 프로젝트 ──
+  const requireUser = (c: any): AuthUser | null => c.get("user");
+
+  app.openapi(R.listProjectsRoute, async (c) => {
+    const user = requireUser(c);
+    if (!user) return send(c, { error: "로그인이 필요합니다" }, 401);
+    return send(c, { projects: await deps.repo.listProjects(user.id) });
+  });
+
+  // 로그인 확인을 스키마 검증보다 먼저 한다 (비로그인은 본문과 상관없이 401)
+  app.use("/api/projects", async (c, next) => {
+    if (!c.get("user")) return c.json({ error: "로그인이 필요합니다" }, 401);
+    await next();
+  });
+  app.use("/api/projects/*", async (c, next) => {
+    if (!c.get("user")) return c.json({ error: "로그인이 필요합니다" }, 401);
+    await next();
+  });
+
+  app.openapi(R.createProjectRoute, async (c) => {
+    const user = requireUser(c)!;
+    const body = c.req.valid("json");
+    const name = body.name.trim();
+    if (!name || name.length > 100) return send(c, { error: "프로젝트 이름(1~100자)이 필요합니다" }, 400);
+    const parsed = parseLockfile(body.content);
+    if (!parsed.ok) return send(c, { error: parsed.message, code: parsed.code }, 422);
+    const project = await deps.repo.createProject({ userId: user.id, name, notifyEmail: user.email });
+    const out = await saveProjectLock(deps.repo, project, parsed.packages, { fetch: deps.fetch }, { reupload: false });
+    return send(c, { project, ...out, skipped: parsed.skipped }, 201);
+  });
+
+  const ownProject = async (c: any) => {
+    const user = requireUser(c);
+    if (!user) return { err: c.json({ error: "로그인이 필요합니다" }, 401) };
+    const p = await deps.repo.getProject(c.req.param("id"));
+    if (!p || p.userId !== user.id) return { err: c.json({ error: "프로젝트를 찾을 수 없습니다" }, 404) };
+    return { project: p };
+  };
+
+  app.openapi(R.getProjectRoute, async (c) => {
+    const r = await ownProject(c);
+    if (r.err) return r.err as never;
+    const rows = await deps.repo.getCheckResults(r.project!.id);
+    return send(c, { project: r.project, checks: rows });
+  });
+
+  // lock 파일 재업로드 → 재점검 → 상태 전이 (변경 필요 → 해결됨 등)
+  app.openapi(R.reuploadRoute, async (c) => {
+    const r = await ownProject(c);
+    if (r.err) return r.err as never;
+    const parsed = parseLockfile(c.req.valid("json").content);
+    if (!parsed.ok) return send(c, { error: parsed.message, code: parsed.code }, 422);
+    const out = await saveProjectLock(deps.repo, r.project!, parsed.packages, { fetch: deps.fetch }, { reupload: true });
+    return send(c, { project: r.project, ...out, skipped: parsed.skipped });
+  });
+
+  // 프로젝트 삭제 (의존성·점검 결과·보고 기록 포함). Q-02
+  app.openapi(R.deleteProjectRoute, async (c) => {
+    const r = await ownProject(c);
+    if (r.err) return r.err as never;
+    await deps.repo.deleteProject(r.project!.id);
+    return c.body(null, 204) as never;
+  });
+
+  // 회원 프로젝트에서 "확인 실패" 패키지만 다시 점검
+  app.openapi(R.recheckRoute, async (c) => {
+    const r = await ownProject(c);
+    if (r.err) return r.err as never;
+    const deps2 = await deps.repo.getDependencies(r.project!.id);
+    const out = await saveProjectLock(deps.repo, r.project!, deps2, { fetch: deps.fetch }, { reupload: false });
+    return send(c, { project: r.project, ...out });
+  });
+
+  // ── API 문서 (RSSHub 와 같은 구성: /openapi.json + Scalar /reference) ──
+  app.openAPIRegistry.registerComponent("securitySchemes", "bearerAuth", {
+    type: "http",
+    scheme: "bearer",
+    description: "Supabase Auth(GitHub 로그인) access token",
+  });
+  app.openAPIRegistry.registerComponent("securitySchemes", "collectToken", {
+    type: "apiKey",
+    in: "header",
+    name: "x-collect-token",
+    description: "수집 엔드포인트 비밀 토큰 (서버 COLLECT_TOKEN)",
+  });
+  app.doc31("/api/openapi.json", {
+    openapi: "3.1.0",
+    info: {
+      title: "IT News Hub API",
+      version: "0.1.0",
+      description:
+        "package-lock.json 버전 점검과 보안 권고·개발 뉴스 피드. LLM 을 쓰지 않으며 같은 입력에는 같은 결과가 나온다. 취약점 설명은 OSV 영어 원문 그대로다.",
+    },
+    tags: [
+      { name: "Scan", description: "버전 점검 (비회원 가능, 저장하지 않음)" },
+      { name: "Feed", description: "보안 권고·뉴스" },
+      { name: "Projects", description: "회원 프로젝트 (GitHub 로그인)" },
+      { name: "System", description: "상태 확인·수집" },
+    ],
+  });
+  app.get("/api/reference", Scalar({ url: "/api/openapi.json", pageTitle: "IT News Hub API Reference" }));
+
+  return app;
+}

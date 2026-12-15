@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?><rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom" version="2.0">
+    <channel>
+        <title><![CDATA[OpenAI News]]></title>
+        <description><![CDATA[The OpenAI blog]]></description>
+        <link>https://openai.com/news</link>
+        <image>
+            <url>https://openai.com/apple-icon.png</url>
+            <title>OpenAI News</title>
+            <link>https://openai.com/news</link>
+        </image>
+        <generator>OpenAI</generator>
+        <lastBuildDate>Tue, 15 Dec 2026 00:25:08 GMT</lastBuildDate>
+        <atom:link href="https://openai.com/news/rss.xml" rel="self" type="application/rss+xml"/>
+        <language><![CDATA[en-US]]></language>
+        <item>
+            <title><![CDATA[OpenAI and NORAD bring more holiday magic to “NORAD Tracks Santa”]]></title>
+            <description><![CDATA[Explore three holiday activities from OpenAI and NORAD in the Holiday Workshop. Dress up an elf, design your own toy, or put your own spin on a classic holiday story.]]></description>
+            <link>https://openai.com/index/norad-tracks-santa-2026</link>
+            <guid isPermaLink="true">https://openai.com/index/norad-tracks-santa-2026</guid>
+            <pubDate>Mon, 14 Dec 2026 20:00:00 GMT</pubDate>
+        </item>
+<item>
+            <title><![CDATA[Meet Skydive]]></title>
+            <description><![CDATA[Skydive lets ChatGPT see and operate your Mac in real time. Give it typed or voice instructions and guide it while it works.]]></description>
+            <link>https://openai.com/index/meet-skydive</link>
+            <guid isPermaLink="true">https://openai.com/index/meet-skydive</guid>
+            <category><![CDATA[Product]]></category>
+            <pubDate>Mon, 14 Dec 2026 18:00:00 GMT</pubDate>
+        </item>
+<item>
+            <title><![CDATA[Preserving human understanding in the age of superintelligence]]></title>
+            <description><![CDATA[OpenAI outlines how it plans to keep AI research under human direction and why it will not pursue full recursive self-improvement.]]></description>
+            <link>https://openai.com/index/preserving-human-understanding</link>
+            <guid isPermaLink="true">https://openai.com/index/preserving-human-understanding</guid>
+            <category><![CDATA[Company]]></category>
+            <pubDate>Mon, 14 Dec 2026 12:00:00 GMT</pubDate>
+        </item>
+    </channel>
+</rss>

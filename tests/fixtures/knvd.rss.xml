@@ -1,0 +1,216 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>보안취약점 정보포털</title>
+    <link>https://knvd.krcert.or.kr</link>
+    <description>이곳은 보안취약점 정보포털 사이트 입니다</description>
+    <language>KO</language>
+    <pubDate>Tue, 17 Nov 2026 01:40:32 GMT</pubDate>
+    <generator>knvd.krcert.or.kr</generator>
+    <item>
+      <title>SolarWinds 제품 보안 업데이트 권고</title>
+      <link>https://knvd.krcert.or.kr/info/vuln/notice/detail?id=6b1f87adfb29608ce1144f68</link>
+      <description>□ 개요&lt;br&gt;
+o SolarWinds社는 자사 제품에서 발생하는 취약점을 해결한 보안 업데이트 발표 [1][2][3]&lt;br&gt;
+o 영향을 받는 버전을 사용 중인 사용자는 해결 방안에 따라 최신 버전으로 업데이트 권고&lt;br&gt;
+
+□ 설명&lt;br&gt;
+o SolarWinds Web Help Desk에서 발생하는 Exposed Dangerous Method or Function 취약점(CVE-2026-28333) [1][4]&lt;br&gt;
+o SolarWinds Web Help Desk에서 발생하는 Code Injection 취약점(CVE-2026-28334) [2][5]&lt;br&gt;
+o SolarWinds Web Help Desk에서 발생하는 Improper Privilege Management 취약점(CVE-2026-127238) [3][6]&lt;br&gt;
+
+□ 영향을 받는 제품 및 해결 방안
+| 취약점 | 제품명 | 영향받는 버전 | 해결 버전 |
+|:---:|:---:|:---:|:---:|
+| CVE-2026-28333 | Web Help Desk | 2026.2.1 이하 | 2026.4 이상 |
+| CVE-2026-28334 | Web Help Desk | 2026.2.1 이하 | 2026.4 이상 |
+| CVE-2026-127238 | Web Help Desk | 2026.2.1 이하 | 2026.4 이상 |
+
+※ 하단의 참고 사이트를 확인하여 업데이트 수행 [1][2][3]&lt;br&gt;
+
+□ 참고사이트&lt;br&gt;
+[1] https://www.solarwinds.com/trust-center/security-advisories/CVE-2026-28333&lt;br&gt;
+[2] https://www.solarwinds.com/trust-center/security-advisories/CVE-2026-28334&lt;br&gt;
+[3] https://www.solarwinds.com/trust-center/security-advisories/CVE-2026-127238&lt;br&gt;
+[4] https://nvd.nist.gov/vuln/detail/CVE-2026-28333&lt;br&gt;
+[5] https://nvd.nist.gov/vuln/detail/CVE-2026-28334&lt;br&gt;
+[6] https://nvd.nist.gov/vuln/detail/CVE-2026-127238&lt;br&gt;
+
+□ 문의사항&lt;br&gt;
+o 한국인터넷진흥원 사이버민원센터 : 국번없이 118&lt;br&gt;
+
+□ 작성 : 디지털위협대응본부 취약점관리센터</description>
+      <category>보안공지</category>
+      <pubDate>Mon, 14 Dec 2026 06:07:41 GMT</pubDate>
+      <author>knvd.krcert.or.kr</author>
+    </item>
+<item>
+      <title>Apache 제품 보안 업데이트 권고</title>
+      <link>https://knvd.krcert.or.kr/info/vuln/notice/detail?id=6b1f879afb29608ce1144f65</link>
+      <description>□ 개요&lt;br&gt;
+o Apache 재단은 자사 제품에서 발생하는 취약점을 해결한 보안 업데이트 발표 [1][2]&lt;br&gt;
+o 영향을 받는 버전을 사용 중인 사용자는 해결 방안에 따라 최신 버전으로 업데이트 권고&lt;br&gt;
+
+□ 설명&lt;br&gt;
+o Apache HTTP Server에서 발생하는 Use After Free 취약점(CVE-2026-130807) [1][2][3]&lt;br&gt;
+o Apache HTTP Server에서 발생하는 Missing Synchronization 취약점(CVE-2026-137827) [1][2][4]&lt;br&gt;
+o Apache HTTP Server에서 발생하는 NULL Pointer Dereference 취약점(CVE-2026-138782) [1][2][5]&lt;br&gt;
+o Apache HTTP Server에서 발생하는 Reachable Assertion 취약점(CVE-2026-141404) [1][2][6]&lt;br&gt;
+
+□ 영향을 받는 제품 및 해결 방안
+| 취약점 | 제품명 | 영향받는 버전 | 해결 버전 |
+|:---:|:---:|:---:|:---:|
+| CVE-2026-130807 | Apache HTTP Server | 2.4.17 이상 2.4.72 미만 | 2.4.72 이상 |
+| CVE-2026-137827 | Apache HTTP Server | 2.4.17 이상 2.4.72 미만 | 2.4.72 이상 |
+| CVE-2026-138782 | Apache HTTP Server | 2.4.47 이상 2.4.72 미만 | 2.4.72 이상 |
+| CVE-2026-141404 | Apache HTTP Server | 2.4.55 이상 2.4.72 미만 | 2.4.72 이상 |
+
+※ 하단의 참고 사이트를 확인하여 업데이트 수행 [1][2]&lt;br&gt;
+
+□ 참고사이트&lt;br&gt;
+[1] https://downloads.apache.org/httpd/Announcement2.4.html&lt;br&gt;
+[2] https://httpd.apache.org/security/vulnerabilities_24.html&lt;br&gt;
+[3] https://nvd.nist.gov/vuln/detail/CVE-2026-130807&lt;br&gt;
+[4] https://nvd.nist.gov/vuln/detail/CVE-2026-137827&lt;br&gt;
+[5] https://nvd.nist.gov/vuln/detail/CVE-2026-138782&lt;br&gt;
+[6] https://nvd.nist.gov/vuln/detail/CVE-2026-141404&lt;br&gt;
+
+□ 문의사항&lt;br&gt;
+o 한국인터넷진흥원 사이버민원센터 : 국번없이 118&lt;br&gt;
+
+□ 작성 : 디지털위협대응본부 취약점관리센터</description>
+      <category>보안공지</category>
+      <pubDate>Mon, 14 Dec 2026 06:07:22 GMT</pubDate>
+      <author>knvd.krcert.or.kr</author>
+    </item>
+<item>
+      <title>Citrix 제품 보안 업데이트 권고</title>
+      <link>https://knvd.krcert.or.kr/info/vuln/notice/detail?id=6b1b98e3fb29608ce11432b2</link>
+      <description>□ 개요&lt;br&gt;
+o Citrix社는 자사 제품에서 발생하는 취약점을 해결한 보안 업데이트 발표 [1][2]&lt;br&gt;
+o 영향을 받는 버전을 사용 중인 사용자는 해결 방안에 따라 최신 버전으로 업데이트 권고&lt;br&gt;
+
+□ 설명&lt;br&gt;
+o NetScaler SVM에서 발생하는 Improper Authentication 취약점(CVE-2026-141110) [1][3]&lt;br&gt;
+o NetScaler ADC, NetScaler Gateway에서 발생하는 Improper Restriction of Operations within the Bounds of a Memory Buffer 취약점(CVE-2026-141111) [1][4]&lt;br&gt;
+o NetScaler ADC, NetScaler Gateway에서 발생하는 Improper Restriction of Operations within the Bounds of a Memory Buffer 취약점(CVE-2026-141112) [1][5]&lt;br&gt;
+o NetScaler ADC, NetScaler Gateway에서 발생하는 Out-of-bounds Write 취약점(CVE-2026-141113) [1][6]&lt;br&gt;
+o NetScaler ADC, NetScaler Gateway에서 발생하는 Out-of-bounds Write 취약점(CVE-2026-141114) [1][7]&lt;br&gt;
+o NetScaler ADC, NetScaler Gateway에서 발생하는 Buffer Copy without Checking Size of Input ('Classic Buffer Overflow') 취약점(CVE-2026-141115) [1][8]&lt;br&gt;
+o NetScaler ADC, NetScaler Gateway에서 발생하는 Improper Restriction of Operations within the Bounds of a Memory Buffer 취약점(CVE-2026-141116) [1][9]&lt;br&gt;
+o NetScaler ADC, NetScaler Gateway에서 발생하는 Out-of-bounds Write 취약점(CVE-2026-141117) [1][10]&lt;br&gt;
+o NetScaler ADC, NetScaler Gateway에서 발생하는 Out-of-bounds Write 취약점(CVE-2026-141118) [1][11]&lt;br&gt;
+o NetScaler ADC, NetScaler Gateway에서 발생하는 Out-of-bounds Write 취약점(CVE-2026-141119) [1][12]&lt;br&gt;
+o NetScaler ADC, NetScaler Gateway에서 발생하는 Out-of-bounds Read 취약점(CVE-2026-141120) [1][13]&lt;br&gt;
+o NetScaler ADC, NetScaler Gateway에서 발생하는 Improper Neutralization of Special Elements in Output Used by a Downstream Component ('Injection') 취약점(CVE-2026-141121) [1][14]&lt;br&gt;
+o NetScaler Console에서 발생하는 Improper Restriction of Operations within the Bounds of a Memory Buffer 취약점(CVE-2026-141122) [2][15]&lt;br&gt;
+o NetScaler Console에서 발생하는 Injection 취약점(CVE-2026-141123) [2][16]&lt;br&gt;
+
+□ 영향을 받는 제품 및 해결 방안
+| 취약점 | 제품명 | 영향받는 버전 | 해결 버전 |
+|:---:|:---:|:---:|:---:|
+| CVE-2026-141110 | NetScaler SVM | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141110 | NetScaler SVM | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141111 | NetScaler ADC | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141111 | NetScaler ADC | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141111 | NetScaler Gateway | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141111 | NetScaler Gateway | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141111 | NetScaler ADC FIPS/NDcPP | 13.1-37.296 미만 | 13.1-37.296 이상 |
+| CVE-2026-141111 | NetScaler ADC FIPS | 14.1-73.64 FIPS 미만 | 14.1-73.64 FIPS 이상 |
+| CVE-2026-141112 | NetScaler ADC | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141112 | NetScaler ADC | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141112 | NetScaler Gateway | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141112 | NetScaler Gateway | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141112 | NetScaler ADC FIPS/NDcPP | 13.1-37.296 미만 | 13.1-37.296 이상 |
+| CVE-2026-141112 | NetScaler ADC FIPS | 14.1-73.64 FIPS 미만 | 14.1-73.64 FIPS 이상 |
+| CVE-2026-141113 | NetScaler ADC | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141113 | NetScaler ADC | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141113 | NetScaler Gateway | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141113 | NetScaler Gateway | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141113 | NetScaler ADC FIPS/NDcPP | 13.1-37.296 미만 | 13.1-37.296 이상 |
+| CVE-2026-141113 | NetScaler ADC FIPS | 14.1-73.64 FIPS 미만 | 14.1-73.64 FIPS 이상 |
+| CVE-2026-141114 | NetScaler ADC | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141114 | NetScaler ADC | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141114 | NetScaler Gateway | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141114 | NetScaler Gateway | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141114 | NetScaler ADC FIPS/NDcPP | 13.1-37.296 미만 | 13.1-37.296 이상 |
+| CVE-2026-141114 | NetScaler ADC FIPS | 14.1-73.64 FIPS 미만 | 14.1-73.64 FIPS 이상 |
+| CVE-2026-141115 | NetScaler ADC | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141115 | NetScaler ADC | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141115 | NetScaler Gateway | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141115 | NetScaler Gateway | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141115 | NetScaler ADC FIPS/NDcPP | 13.1-37.296 미만 | 13.1-37.296 이상 |
+| CVE-2026-141115 | NetScaler ADC FIPS | 14.1-73.64 FIPS 미만 | 14.1-73.64 FIPS 이상 |
+| CVE-2026-141116 | NetScaler ADC | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141116 | NetScaler ADC | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141116 | NetScaler Gateway | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141116 | NetScaler Gateway | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141116 | NetScaler ADC FIPS/NDcPP | 13.1-37.296 미만 | 13.1-37.296 이상 |
+| CVE-2026-141116 | NetScaler ADC FIPS | 14.1-73.64 FIPS 미만 | 14.1-73.64 FIPS 이상 |
+| CVE-2026-141117 | NetScaler ADC | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141117 | NetScaler ADC | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141117 | NetScaler Gateway | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141117 | NetScaler Gateway | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141117 | NetScaler ADC FIPS/NDcPP | 13.1-37.296 미만 | 13.1-37.296 이상 |
+| CVE-2026-141117 | NetScaler ADC FIPS | 14.1-73.64 FIPS 미만 | 14.1-73.64 FIPS 이상 |
+| CVE-2026-141118 | NetScaler ADC | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141118 | NetScaler ADC | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141118 | NetScaler Gateway | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141118 | NetScaler Gateway | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141118 | NetScaler ADC FIPS/NDcPP | 13.1-37.296 미만 | 13.1-37.296 이상 |
+| CVE-2026-141118 | NetScaler ADC FIPS | 14.1-73.64 FIPS 미만 | 14.1-73.64 FIPS 이상 |
+| CVE-2026-141119 | NetScaler ADC | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141119 | NetScaler ADC | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141119 | NetScaler Gateway | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141119 | NetScaler Gateway | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141119 | NetScaler ADC FIPS/NDcPP | 13.1-37.296 미만 | 13.1-37.296 이상 |
+| CVE-2026-141119 | NetScaler ADC FIPS | 14.1-73.64 FIPS 미만 | 14.1-73.64 FIPS 이상 |
+| CVE-2026-141120 | NetScaler ADC | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141120 | NetScaler ADC | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141120 | NetScaler Gateway | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141120 | NetScaler Gateway | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141120 | NetScaler ADC FIPS/NDcPP | 13.1-37.296 미만 | 13.1-37.296 이상 |
+| CVE-2026-141120 | NetScaler ADC FIPS | 14.1-73.64 FIPS 미만 | 14.1-73.64 FIPS 이상 |
+| CVE-2026-141121 | NetScaler ADC | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141121 | NetScaler ADC | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141121 | NetScaler Gateway | 13.1-64.43 미만 | 13.1-64.43 이상 |
+| CVE-2026-141121 | NetScaler Gateway | 14.1-73.64 미만 | 14.1-73.64 이상 |
+| CVE-2026-141121 | NetScaler ADC FIPS/NDcPP | 13.1-37.296 미만 | 13.1-37.296 이상 |
+| CVE-2026-141121 | NetScaler ADC FIPS | 14.1-73.64 FIPS 미만 | 14.1-73.64 FIPS 이상 |
+| CVE-2026-141122 | NetScaler Console | 14.1-74.36 미만 | 14.1-74.36 이상 |
+| CVE-2026-141123 | NetScaler Console | 14.1-74.36 미만 | 14.1-74.36 이상 |
+
+※ 하단의 참고 사이트를 확인하여 업데이트 수행 [1][2]&lt;br&gt;
+
+□ 참고사이트&lt;br&gt;
+[1] https://support.citrix.com/support-home/kbsearch/article?articleNumber=CTX697390&lt;br&gt;
+[2] https://support.citrix.com/support-home/kbsearch/article?articleNumber=CTX697402&lt;br&gt;
+[3] https://nvd.nist.gov/vuln/detail/CVE-2026-141110&lt;br&gt;
+[4] https://nvd.nist.gov/vuln/detail/CVE-2026-141111&lt;br&gt;
+[5] https://nvd.nist.gov/vuln/detail/CVE-2026-141112&lt;br&gt;
+[6] https://nvd.nist.gov/vuln/detail/CVE-2026-141113&lt;br&gt;
+[7] https://nvd.nist.gov/vuln/detail/CVE-2026-141114&lt;br&gt;
+[8] https://nvd.nist.gov/vuln/detail/CVE-2026-141115&lt;br&gt;
+[9] https://nvd.nist.gov/vuln/detail/CVE-2026-141116&lt;br&gt;
+[10] https://nvd.nist.gov/vuln/detail/CVE-2026-141117&lt;br&gt;
+[11] https://nvd.nist.gov/vuln/detail/CVE-2026-141118&lt;br&gt;
+[12] https://nvd.nist.gov/vuln/detail/CVE-2026-141119&lt;br&gt;
+[13] https://nvd.nist.gov/vuln/detail/CVE-2026-141120&lt;br&gt;
+[14] https://nvd.nist.gov/vuln/detail/CVE-2026-141121&lt;br&gt;
+[15] https://nvd.nist.gov/vuln/detail/CVE-2026-141122&lt;br&gt;
+[16] https://nvd.nist.gov/vuln/detail/CVE-2026-141123&lt;br&gt;
+
+□ 문의사항&lt;br&gt;
+o 한국인터넷진흥원 사이버민원센터 : 국번없이 118&lt;br&gt;
+
+□ 작성 : 디지털위협대응본부 취약점관리센터
+
+□ 수정 이력&lt;br&gt;
+o (2026.12.11) 최초 게시&lt;br&gt;
+o (2026.12.14) CVE-2026-141122, CVE-2026-141123 추가&lt;br&gt;</description>
+      <category>보안공지</category>
+      <pubDate>Fri, 11 Dec 2026 06:32:03 GMT</pubDate>
+      <author>knvd.krcert.or.kr</author>
+    </item>
+  </channel>
+</rss>

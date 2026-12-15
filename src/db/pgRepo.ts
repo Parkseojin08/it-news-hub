@@ -1,0 +1,221 @@
+import postgres from "postgres";
+import { normalizeLink } from "../feedParser";
+import type { FeedItem, KevEntry, PackageRef } from "../types";
+import { isAfter, sortAtOf, typeRank, type FeedCursor } from "./repo";
+import type { Project, ReportRecord, ReportState, Repo, SourceStatus, StoredCheckResult, StoredFeedItem } from "./repo";
+
+const iso = (d: Date | string | null): string | null => (d === null ? null : new Date(d).toISOString());
+
+/** PostgreSQL(Supabase) 저장소. 스키마는 migrations/0001_init.sql */
+export class PgRepo implements Repo {
+  private sql: postgres.Sql;
+  constructor(databaseUrl: string) {
+    // Supabase 연결 풀러(transaction 모드)에서는 prepared statement 를 쓰지 않는다
+    this.sql = postgres(databaseUrl, { prepare: false, max: 5 });
+  }
+
+  async insertFeedItems(items: FeedItem[]): Promise<StoredFeedItem[]> {
+    const out: StoredFeedItem[] = [];
+    for (const it of items) {
+      const link = normalizeLink(it.link);
+      if (it.type === "advisory") {
+        const rows = await this.sql`
+          insert into advisories (source_id, title, link, published_at, advisory_id, cve_ids, packages)
+          values (${it.source}, ${it.title}, ${link}, ${it.publishedAt}, ${it.advisory?.advisoryId ?? null},
+                  ${this.sql.array(it.advisory?.cveIds ?? [])}, ${this.sql.array(it.advisory?.packages ?? [])})
+          on conflict (link) do nothing
+          returning id, collected_at`;
+        if (rows[0]) out.push({ ...it, link, id: Number(rows[0].id), collectedAt: iso(rows[0].collected_at)! });
+      } else {
+        const rows = await this.sql`
+          insert into news_items (source_id, title, link, published_at)
+          values (${it.source}, ${it.title}, ${link}, ${it.publishedAt})
+          on conflict (link) do nothing
+          returning id, collected_at`;
+        if (rows[0]) out.push({ ...it, link, id: Number(rows[0].id), collectedAt: iso(rows[0].collected_at)! });
+      }
+    }
+    return out;
+  }
+
+  async listFeedItems(q: { type?: "advisory" | "news"; limit: number; cursor?: FeedCursor }): Promise<StoredFeedItem[]> {
+    // 정렬 키는 밀리초로 자른 coalesce(published_at, collected_at). JS Date 와 같은 정밀도로 비교하기 위함
+    const cond = (rank: number) => {
+      const c = q.cursor;
+      if (!c) return this.sql`true`;
+      const at = this.sql`date_trunc('milliseconds', coalesce(published_at, collected_at))`;
+      if (rank < c.rank) return this.sql`${at} <= ${c.at}::timestamptz`;
+      if (rank > c.rank) return this.sql`${at} < ${c.at}::timestamptz`;
+      return this.sql`(${at} < ${c.at}::timestamptz or (${at} = ${c.at}::timestamptz and id < ${c.id}))`;
+    };
+    const order = this.sql`order by date_trunc('milliseconds', coalesce(published_at, collected_at)) desc, id desc limit ${q.limit}`;
+    const adv = q.type === "news" ? [] : await this.sql`select * from advisories where ${cond(1)} ${order}`;
+    const news = q.type === "advisory" ? [] : await this.sql`select * from news_items where ${cond(0)} ${order}`;
+    const mapped: StoredFeedItem[] = [
+      ...adv.map((r: any) => ({
+        id: Number(r.id),
+        title: r.title,
+        link: r.link,
+        source: r.source_id,
+        publishedAt: iso(r.published_at),
+        collectedAt: iso(r.collected_at)!,
+        type: "advisory" as const,
+        advisory: { advisoryId: r.advisory_id, cveIds: r.cve_ids ?? [], packages: r.packages ?? [] },
+      })),
+      ...news.map((r: any) => ({
+        id: Number(r.id),
+        title: r.title,
+        link: r.link,
+        source: r.source_id,
+        publishedAt: iso(r.published_at),
+        collectedAt: iso(r.collected_at)!,
+        type: "news" as const,
+      })),
+    ];
+    const key = (f: StoredFeedItem): FeedCursor => ({ at: sortAtOf(f), rank: typeRank(f.type), id: f.id });
+    return mapped.sort((a, b) => (isAfter(key(a), key(b)) ? 1 : -1)).slice(0, q.limit);
+  }
+
+  async replaceKev(entries: KevEntry[]) {
+    await this.sql.begin(async (tx) => {
+      await tx`delete from kev_entries`;
+      for (let i = 0; i < entries.length; i += 500) {
+        const chunk = entries.slice(i, i + 500).map((e) => ({
+          cve_id: e.cveId,
+          vendor_project: e.vendorProject,
+          product: e.product,
+          vulnerability_name: e.vulnerabilityName,
+          date_added: e.dateAdded,
+        }));
+        await tx`insert into kev_entries ${tx(chunk)} on conflict (cve_id) do nothing`;
+      }
+    });
+  }
+  async kevLookup(cveIds: string[]) {
+    if (cveIds.length === 0) return new Set<string>();
+    const rows = await this.sql`select cve_id from kev_entries where cve_id = any(${this.sql.array(cveIds)})`;
+    return new Set(rows.map((r: any) => r.cve_id as string));
+  }
+
+  async getSourceStatuses() {
+    const rows = await this.sql`select * from source_status`;
+    return new Map<string, SourceStatus>(
+      rows.map((r: any) => [
+        r.source_id,
+        { sourceId: r.source_id, lastAttemptAt: iso(r.last_attempt_at), lastSuccessAt: iso(r.last_success_at), lastError: r.last_error },
+      ]),
+    );
+  }
+  async recordSourceAttempt(sourceId: string, at: string, error: string | null) {
+    await this.sql`
+      insert into source_status (source_id, last_attempt_at, last_success_at, last_error)
+      values (${sourceId}, ${at}, ${error ? null : at}, ${error})
+      on conflict (source_id) do update set
+        last_attempt_at = excluded.last_attempt_at,
+        last_success_at = coalesce(excluded.last_success_at, source_status.last_success_at),
+        last_error = excluded.last_error`;
+  }
+
+  private mapProject(r: any): Project {
+    return { id: r.id, userId: r.user_id, name: r.name, notifyEmail: r.notify_email, createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)! };
+  }
+  async createProject(p: { userId: string; name: string; notifyEmail: string | null }) {
+    const [r] = await this.sql`insert into projects (user_id, name, notify_email) values (${p.userId}, ${p.name}, ${p.notifyEmail}) returning *`;
+    return this.mapProject(r);
+  }
+  async listProjects(userId: string) {
+    const rows = await this.sql`select * from projects where user_id = ${userId} order by created_at`;
+    return rows.map((r) => this.mapProject(r));
+  }
+  async getProject(id: string) {
+    const rows = await this.sql`select * from projects where id = ${id}`;
+    return rows[0] ? this.mapProject(rows[0]) : null;
+  }
+  async deleteProject(id: string) {
+    // dependencies, check_results, advisory_matches, report_log 는 on delete cascade
+    await this.sql`delete from projects where id = ${id}`;
+  }
+  async replaceDependencies(projectId: string, deps: PackageRef[]) {
+    await this.sql.begin(async (tx) => {
+      await tx`delete from dependencies where project_id = ${projectId}`;
+      for (let i = 0; i < deps.length; i += 1000) {
+        const chunk = deps.slice(i, i + 1000).map((d) => ({ project_id: projectId, name: d.name, version: d.version }));
+        await tx`insert into dependencies ${tx(chunk)} on conflict do nothing`;
+      }
+      await tx`update projects set updated_at = now() where id = ${projectId}`;
+    });
+  }
+  async getDependencies(projectId: string) {
+    const rows = await this.sql`select name, version from dependencies where project_id = ${projectId} order by name, version`;
+    return rows.map((r: any) => ({ name: r.name, version: r.version }));
+  }
+  async findProjectsUsingPackages(names: string[]) {
+    if (names.length === 0) return [];
+    const rows = await this.sql`select project_id, name, version from dependencies where name = any(${this.sql.array(names)})`;
+    return rows.map((r: any) => ({ projectId: r.project_id, name: r.name, version: r.version }));
+  }
+
+  async getCheckResults(projectId: string): Promise<StoredCheckResult[]> {
+    const rows = await this.sql`select * from check_results where project_id = ${projectId}`;
+    return rows.map((r: any) => ({
+      projectId: r.project_id,
+      packageName: r.package_name,
+      installedVersion: r.installed_version,
+      status: r.status,
+      requiredVersion: r.required_version,
+      result: r.result,
+      checkedAt: iso(r.checked_at)!,
+    }));
+  }
+  async upsertCheckResult(r: StoredCheckResult) {
+    await this.sql`
+      insert into check_results (project_id, package_name, installed_version, status, required_version, result, checked_at)
+      values (${r.projectId}, ${r.packageName}, ${r.installedVersion}, ${r.status}, ${r.requiredVersion}, ${this.sql.json(r.result as any)}, ${r.checkedAt})
+      on conflict (project_id, package_name, installed_version) do update set
+        status = excluded.status, required_version = excluded.required_version,
+        result = excluded.result, checked_at = excluded.checked_at`;
+  }
+  async deleteCheckResultsExcept(projectId: string, keys: string[]) {
+    await this.sql`delete from check_results where project_id = ${projectId}
+      and not (package_name || '@' || installed_version = any(${this.sql.array(keys)}))`;
+  }
+
+  async markAdvisoryMatch(feedItemId: number, projectId: string) {
+    await this.sql`insert into advisory_matches (advisory_id, project_id) values (${feedItemId}, ${projectId}) on conflict do nothing`;
+  }
+  async listAdvisoryMatches(userId: string) {
+    const rows = await this.sql`select m.advisory_id from advisory_matches m join projects p on p.id = m.project_id where p.user_id = ${userId}`;
+    return new Set(rows.map((r: any) => Number(r.advisory_id)));
+  }
+
+  private mapReport(r: any): ReportRecord {
+    return {
+      id: Number(r.id),
+      projectId: r.project_id,
+      packageName: r.package_name,
+      dedupKey: r.dedup_key,
+      toEmail: r.to_email,
+      payload: r.payload,
+      state: r.state,
+      attempts: r.attempts,
+      lastError: r.last_error,
+      createdAt: iso(r.created_at)!,
+      sentAt: iso(r.sent_at),
+    };
+  }
+  async createReport(r: Omit<ReportRecord, "id" | "state" | "attempts" | "lastError" | "createdAt" | "sentAt">) {
+    const rows = await this.sql`
+      insert into report_log (project_id, package_name, dedup_key, to_email, payload)
+      values (${r.projectId}, ${r.packageName}, ${r.dedupKey}, ${r.toEmail}, ${this.sql.json(r.payload as any)})
+      on conflict (dedup_key) do nothing returning *`;
+    return rows[0] ? this.mapReport(rows[0]) : null;
+  }
+  async listUnsentReports(maxAttempts: number) {
+    const rows = await this.sql`select * from report_log where state <> 'sent' and attempts < ${maxAttempts} order by id`;
+    return rows.map((r) => this.mapReport(r));
+  }
+  async markReport(id: number, state: ReportState, error: string | null, at: string) {
+    await this.sql`update report_log set state = ${state}, last_error = ${error}, attempts = attempts + 1,
+      sent_at = case when ${state} = 'sent' then ${at}::timestamptz else sent_at end where id = ${id}`;
+  }
+}

@@ -5,21 +5,21 @@
 | 구성 | 위치 | 상태 |
 | --- | --- | --- |
 | 저장소 | https://github.com/Parkseojin08/it-news-hub (공개) | main |
-| 백엔드 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | live. **푸시해도 자동 배포되지 않음** (Render 에 GitHub 연결이 없어 webhook 이 없다. 대시보드나 커넥터로 수동 배포, 또는 Render 에 GitHub 을 연결) |
+| 백엔드 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | live. 2026-12-15 사용자가 Render GitHub 앱에 저장소 권한을 줬다. 푸시 자동 배포 여부는 아래 커밋으로 확인 |
 | API 문서 | https://it-news-hub-api.onrender.com/api/reference | 동작 |
-| 웹 | Vercel `it-news-hub` https://it-news-hub-pi.vercel.app | READY. **Git 연동 없음** (팀에 Vercel GitHub 앱이 없어 파일을 직접 올려 배포). 웹을 고치면 다시 올려야 한다 |
+| 웹 | Vercel `it-news-hub` https://it-news-hub-pi.vercel.app | READY. **Git 연동 없음** (파일을 직접 올려 배포). 2026-12-15 Vercel GitHub 앱 권한은 생겼으나 기존 프로젝트를 저장소에 잇는 것은 대시보드(Settings → Git)에서 해야 한다 |
 | DB | Supabase `it-news-hub` (ap-northeast-2) | 마이그레이션 적용됨 (테이블 9개, RLS) |
 | RSSHub | Render `it-news-hub-rsshub` (무료 Docker, 싱가포르) https://it-news-hub-rsshub.onrender.com | live. 공식 이미지 그대로 (`rsshub/Dockerfile`) |
-| 예약 수집 | GitHub Actions `collect` | **꺼짐**. Secret `COLLECT_URL` 은 넣음, `COLLECT_TOKEN` 필요 |
+| 예약 수집 | GitHub Actions `collect` | **꺼짐**. Secret `COLLECT_URL` 은 넣음. `COLLECT_TOKEN` 은 Render 에 넣었고, GitHub Secret 에 같은 값을 넣어야 한다 |
 
 넣어 둔 환경 변수 (공개 값만):
 
-- Render API: `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable 키), `WEB_ORIGIN`, `WEB_BASE_URL`, `RSSHUB_BASE_URL`
+- Render API: `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable 키), `WEB_ORIGIN`, `WEB_BASE_URL`, `RSSHUB_BASE_URL`, `COLLECT_TOKEN`(비밀값. Render 대시보드 Environment 에서 확인)
 - Render RSSHub: `NODE_ENV=production`, `CACHE_TYPE=memory`
 - GitHub Secrets: `COLLECT_URL`
 - Vercel: `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
 
-아직 없는 값 (비밀값이라 사용자가 넣는다): Render API `DATABASE_URL`(DB 비밀번호 포함, 없으면 메모리 저장소), `COLLECT_TOKEN`, `RESEND_API_KEY`, `MAIL_FROM`, 선택 `GITHUB_API_TOKEN` / GitHub Secret `COLLECT_TOKEN` / Supabase Auth GitHub 공급자(Client ID·Secret), Site URL·Redirect URL.
+아직 없는 값 (비밀값이라 사용자가 넣는다): Render API `DATABASE_URL`(DB 비밀번호 포함, 없으면 메모리 저장소), `RESEND_API_KEY`, `MAIL_FROM`, 선택 `GITHUB_API_TOKEN` / GitHub Secret `COLLECT_TOKEN` / Supabase Auth GitHub 공급자(Client ID·Secret), Site URL·Redirect URL.
 
 배포는 사용자가 한다. 이 문서는 권장 설정만 적는다. 값은 모두 사용자가 정한다.
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Classifier } from "../src/classify";
 import { mapGithubAdvisories, mapHnItem, mapKev } from "../src/collectors";
-import { normalizeLink, parseFeed } from "../src/feedParser";
+import { normalizeLink, parseFeed, stripBodies } from "../src/feedParser";
 import { fixtureJson, fixtureText } from "./helpers";
 
 describe("피드 파싱 (T-16)", () => {
@@ -89,4 +89,24 @@ describe("영역 분류", () => {
   test("단어 경계: 'ai' 는 'said' 에 걸리지 않는다", () => {
     expect(c.classify({ title: "He said hello" })).toEqual(["other"]);
   });
+});
+
+describe("RSSHub Anthropic 피드 (실제 응답, 2026-12-15)", () => {
+  test("본문 요소를 해석 전에 잘라내 엔티티 한도 초과를 피한다", () => {
+    const big = "&amp;".repeat(5000);
+    const xml = `<rss version="2.0"><channel><title>t</title><item><title>A</title><link>https://x/a</link><description>${big}</description><content:encoded><![CDATA[x]]></content:encoded></item></channel></rss>`;
+    expect(stripBodies(xml)).not.toContain("description");
+    expect(parseFeed(xml)).toEqual([{ title: "A", link: "https://x/a", publishedAt: null }]);
+  });
+  for (const r of ["news", "research", "engineering"]) {
+    test(`/anthropic/${r}: RSS 2.0, 제목·링크·시각만`, () => {
+      const items = parseFeed(fixtureText(`anthropic-${r}.rsshub.xml`));
+      expect(items.length).toBe(3);
+      for (const it of items) {
+        expect(it.title.length).toBeGreaterThan(0);
+        expect(it.link).toMatch(/^https:\/\/([a-z-]+\.)?anthropic\.com\//);
+        expect(Object.keys(it).sort()).toEqual(["link", "publishedAt", "title"]);
+      }
+    });
+  }
 });

@@ -43,8 +43,17 @@ function atomLink(link: unknown): string {
   return typeof alt?.["@_href"] === "string" ? alt["@_href"].trim() : "";
 }
 
+/**
+ * 본문 요소(description, content, content:encoded, summary)는 읽지 않으므로 해석 전에 잘라낸다.
+ * RSSHub Anthropic 피드처럼 본문 HTML 이 길면 XML 엔티티 한도(1000)를 넘어 피드 전체 해석이 실패하기 때문이다 (실제 응답으로 확인).
+ * channel/feed 수준의 description·subtitle 도 함께 지워지지만 쓰지 않는다.
+ */
+export function stripBodies(xml: string): string {
+  return xml.replace(/<(description|content:encoded|content|summary)(\s[^>]*)?(\/>|>[\s\S]*?<\/\1>)/g, "");
+}
+
 export function parseFeed(xml: string): ParsedFeedEntry[] {
-  const doc = parser.parse(xml);
+  const doc = parser.parse(stripBodies(xml));
   if (doc?.rss?.channel) {
     const ch = Array.isArray(doc.rss.channel) ? doc.rss.channel[0] : doc.rss.channel;
     return arr(ch.item)

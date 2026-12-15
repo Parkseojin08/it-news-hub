@@ -34,8 +34,9 @@ describe("금지 코드 검색", () => {
 
   test("피드 본문 필드를 읽거나 저장하지 않는다", () => {
     const parser = readFileSync(join(ROOT, "src", "feedParser.ts"), "utf8");
+    // 본문 필드를 값으로 읽는 코드가 없어야 한다 (잘라내는 stripBodies 의 정규식은 제외)
     expect(parser).not.toMatch(/\.(description|content|summary)\b/);
-    expect(parser).not.toMatch(/content:encoded/);
+    expect(parser).not.toMatch(/\[["'](content:encoded|description|content|summary)["']\]/);
     const sql = readFileSync(join(ROOT, "migrations", "0001_init.sql"), "utf8").toLowerCase();
     for (const table of ["news_items", "advisories"]) {
       const body = sql.split(`create table if not exists ${table}`)[1]!.split(");")[0]!;

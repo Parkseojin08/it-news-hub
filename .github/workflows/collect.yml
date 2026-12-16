@@ -25,11 +25,15 @@ jobs:
         env:
           COLLECT_URL: ${{ secrets.COLLECT_URL }}
           COLLECT_TOKEN: ${{ secrets.COLLECT_TOKEN }}
+          # 실행마다 자동으로 생기는 토큰. permissions: {} 라 저장소 권한이 없고 실행이 끝나면 만료된다.
+          # 서버는 이번 수집의 GitHub Advisory 조회(인증 한도 1,000회/시간)에만 쓴다.
+          GH_RUN_TOKEN: ${{ github.token }}
         run: |
           set -u
           call() {
             curl -sS --fail-with-body --max-time 300 -X POST \
               -H "x-collect-token: ${COLLECT_TOKEN}" \
+              -H "x-github-token: ${GH_RUN_TOKEN}" \
               "${COLLECT_URL%/}/api/collect"
           }
           if ! call; then

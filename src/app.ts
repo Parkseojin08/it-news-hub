@@ -172,11 +172,15 @@ export function createApp(deps: AppDeps) {
     if (!expected || !safeEqual(got, expected)) return send(c, { error: "unauthorized" }, 401);
     // 이미 수집 중이면 새로 시작하지 않고 그 결과를 기다린다.
     // (호출이 시간 초과로 끊긴 뒤 워크플로가 재시도하면 수집이 두 개 겹쳐 돌았다)
+    // GitHub Actions 가 실행마다 주는 GITHUB_TOKEN(권한 없음, 실행 끝나면 만료)을 받으면 이번 수집의
+    // GitHub Advisory 조회에만 쓴다. 저장하지 않는다. 비인증 한도(IP 당 60회/시간)는 Render 공용 IP 에서 403 이 났다.
+    const ghToken = c.req.header("x-github-token")?.trim();
+    const runEnv = !deps.env.GITHUB_API_TOKEN && ghToken ? { ...deps.env, GITHUB_API_TOKEN: ghToken } : deps.env;
     if (!inflight) {
       inflight = runCollection({
         repo: deps.repo,
         fetch: deps.fetch,
-        env: deps.env,
+        env: runEnv,
         mailAdapter: deps.mailAdapter ?? null,
         reportPolicy: deps.reportPolicy ?? null,
       }).finally(() => {

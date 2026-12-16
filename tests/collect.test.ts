@@ -94,3 +94,21 @@ describe("수집 중복 실행 방지", () => {
     expect(calls).toBe(1);
   });
 });
+
+describe("GitHub Advisory 인증", () => {
+  test("수집 호출의 x-github-token 을 이번 조회에만 Authorization 으로 쓴다", async () => {
+    const { createApp } = await import("../src/app");
+    const seen: (string | undefined)[] = [];
+    const fetch = mockFetch((url, init) => {
+      if (!url.startsWith("https://api.github.com/advisories")) return undefined;
+      seen.push((init?.headers as Record<string, string>)?.authorization);
+      return json([]);
+    });
+    const env = { COLLECT_TOKEN: "t" };
+    const app = createApp({ repo: new MemoryRepo(), fetch, env, authenticate: null });
+    const call = (h: Record<string, string>) => app.fetch(new Request("http://x/api/collect", { method: "POST", headers: { "x-collect-token": "t", ...h } }));
+    expect((await call({ "x-github-token": "run-token" })).status).toBe(200);
+    expect(seen).toEqual(["Bearer run-token"]);
+    expect((env as any).GITHUB_API_TOKEN).toBeUndefined(); // 저장하지 않는다
+  });
+});

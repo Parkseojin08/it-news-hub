@@ -6,7 +6,7 @@ export const FIX = join(import.meta.dir, "fixtures");
 export const fixtureText = (name: string) => readFileSync(join(FIX, name), "utf8");
 export const fixtureJson = <T = any>(name: string): T => JSON.parse(fixtureText(name));
 
-export type Route = (url: string, init?: RequestInit) => Response | Promise<Response> | undefined;
+export type Route = (url: string, init?: RequestInit) => Response | Promise<Response | undefined> | undefined;
 
 export const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });

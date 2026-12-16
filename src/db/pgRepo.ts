@@ -14,26 +14,58 @@ export class PgRepo implements Repo {
     this.sql = postgres(databaseUrl, { prepare: false, max: 5 });
   }
 
+  /**
+   * 500건씩 한 번의 쿼리로 넣는다 (jsonb_to_recordset). 한 건씩 넣으면 첫 수집(KEV 1,800여 건 등)이
+   * 수 분 걸려 수집 호출이 시간 초과로 끊겼다 (2026-12-16 실제 배포에서 확인).
+   * 같은 링크는 입력 안에서 먼저 하나로 줄이고, DB 에 이미 있으면 on conflict 로 건너뛴다.
+   */
   async insertFeedItems(items: FeedItem[]): Promise<StoredFeedItem[]> {
-    const out: StoredFeedItem[] = [];
+    const byLink = new Map<string, FeedItem>();
     for (const it of items) {
       const link = normalizeLink(it.link);
-      if (it.type === "advisory") {
-        const rows = await this.sql`
-          insert into advisories (source_id, title, link, published_at, advisory_id, cve_ids, packages)
-          values (${it.source}, ${it.title}, ${link}, ${it.publishedAt}, ${it.advisory?.advisoryId ?? null},
-                  ${this.sql.array(it.advisory?.cveIds ?? [])}, ${this.sql.array(it.advisory?.packages ?? [])})
-          on conflict (link) do nothing
-          returning id, collected_at`;
-        if (rows[0]) out.push({ ...it, link, id: Number(rows[0].id), collectedAt: iso(rows[0].collected_at)! });
-      } else {
-        const rows = await this.sql`
-          insert into news_items (source_id, title, link, published_at)
-          values (${it.source}, ${it.title}, ${link}, ${it.publishedAt})
-          on conflict (link) do nothing
-          returning id, collected_at`;
-        if (rows[0]) out.push({ ...it, link, id: Number(rows[0].id), collectedAt: iso(rows[0].collected_at)! });
-      }
+      if (!byLink.has(link)) byLink.set(link, { ...it, link });
+    }
+    const adv = [...byLink.values()].filter((i) => i.type === "advisory");
+    const news = [...byLink.values()].filter((i) => i.type === "news");
+    const out: StoredFeedItem[] = [];
+    const CHUNK = 500;
+
+    for (let i = 0; i < adv.length; i += CHUNK) {
+      const chunk = adv.slice(i, i + CHUNK);
+      const payload = chunk.map((it) => ({
+        source_id: it.source,
+        title: it.title,
+        link: it.link,
+        published_at: it.publishedAt,
+        advisory_id: it.advisory?.advisoryId ?? null,
+        cve_ids: it.advisory?.cveIds ?? [],
+        packages: it.advisory?.packages ?? [],
+      }));
+      const rows = await this.sql`
+        insert into advisories (source_id, title, link, published_at, advisory_id, cve_ids, packages)
+        select x.source_id, x.title, x.link, x.published_at, x.advisory_id,
+               coalesce(array(select jsonb_array_elements_text(x.cve_ids)), '{}'),
+               coalesce(array(select jsonb_array_elements_text(x.packages)), '{}')
+        from jsonb_to_recordset(${this.sql.json(payload as any)}::jsonb)
+          as x(source_id text, title text, link text, published_at timestamptz, advisory_id text, cve_ids jsonb, packages jsonb)
+        on conflict (link) do nothing
+        returning id, link, collected_at`;
+      const map = new Map(chunk.map((c) => [c.link, c]));
+      for (const r of rows as any[]) out.push({ ...map.get(r.link)!, id: Number(r.id), collectedAt: iso(r.collected_at)! });
+    }
+
+    for (let i = 0; i < news.length; i += CHUNK) {
+      const chunk = news.slice(i, i + CHUNK);
+      const payload = chunk.map((it) => ({ source_id: it.source, title: it.title, link: it.link, published_at: it.publishedAt }));
+      const rows = await this.sql`
+        insert into news_items (source_id, title, link, published_at)
+        select x.source_id, x.title, x.link, x.published_at
+        from jsonb_to_recordset(${this.sql.json(payload as any)}::jsonb)
+          as x(source_id text, title text, link text, published_at timestamptz)
+        on conflict (link) do nothing
+        returning id, link, collected_at`;
+      const map = new Map(chunk.map((c) => [c.link, c]));
+      for (const r of rows as any[]) out.push({ ...map.get(r.link)!, id: Number(r.id), collectedAt: iso(r.collected_at)! });
     }
     return out;
   }

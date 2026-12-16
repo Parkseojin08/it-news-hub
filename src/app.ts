@@ -40,6 +40,7 @@ export function createApp(deps: AppDeps) {
   });
   // 상태 코드가 여러 개인 핸들러에서 응답 타입 추론을 맞추기 위한 도우미
   const send = (c: any, body: unknown, status = 200): never => c.json(body, status) as never;
+  let inflight: ReturnType<typeof runCollection> | null = null;
   const classifier = deps.classifier ?? new Classifier();
   const origins = (deps.env.WEB_ORIGIN ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 
@@ -169,13 +170,20 @@ export function createApp(deps: AppDeps) {
     const expected = deps.env.COLLECT_TOKEN;
     const got = c.req.header("x-collect-token") ?? "";
     if (!expected || !safeEqual(got, expected)) return send(c, { error: "unauthorized" }, 401);
-    const summary = await runCollection({
-      repo: deps.repo,
-      fetch: deps.fetch,
-      env: deps.env,
-      mailAdapter: deps.mailAdapter ?? null,
-      reportPolicy: deps.reportPolicy ?? null,
-    });
+    // 이미 수집 중이면 새로 시작하지 않고 그 결과를 기다린다.
+    // (호출이 시간 초과로 끊긴 뒤 워크플로가 재시도하면 수집이 두 개 겹쳐 돌았다)
+    if (!inflight) {
+      inflight = runCollection({
+        repo: deps.repo,
+        fetch: deps.fetch,
+        env: deps.env,
+        mailAdapter: deps.mailAdapter ?? null,
+        reportPolicy: deps.reportPolicy ?? null,
+      }).finally(() => {
+        inflight = null;
+      });
+    }
+    const summary = await inflight;
     return send(c, summary);
   });
 

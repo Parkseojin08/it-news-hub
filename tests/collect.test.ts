@@ -68,3 +68,29 @@ describe("수집 (T-17~T-19)", () => {
     expect(by.broken).toBe("failed");
   });
 });
+
+describe("수집 중복 실행 방지", () => {
+  test("수집 중에 다시 호출하면 새로 시작하지 않고 같은 결과를 받는다", async () => {
+    const { createApp } = await import("../src/app");
+    const repo = new MemoryRepo();
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const fetch = mockFetch(async (url) => {
+      if (!url.includes("feedburner")) return undefined;
+      calls++;
+      await gate;
+      return text(fixtureText("geeknews.atom.xml"));
+    });
+    const app = createApp({ repo, fetch, env: { COLLECT_TOKEN: "t" }, authenticate: null });
+    const req = () => app.fetch(new Request("http://x/api/collect", { method: "POST", headers: { "x-collect-token": "t" } }));
+    const a = req();
+    const b = req();
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    const [ra, rb] = await Promise.all([a, b]);
+    expect(ra.status).toBe(200);
+    expect(await rb.json()).toEqual(await ra.json());
+    expect(calls).toBe(1);
+  });
+});

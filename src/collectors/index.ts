@@ -18,6 +18,8 @@ export interface CollectorContext {
   fetch: FetchLike;
   env: Record<string, string | undefined>;
   hackerNewsTopN: number;
+  /** KEV 사본 교체 하한 (기본 KEV_MIN_ENTRIES) */
+  kevMinEntries?: number;
   timeoutMs?: number;
 }
 
@@ -77,6 +79,21 @@ export function mapGithubAdvisories(list: any[], sourceId: string): CollectorOut
     });
 }
 
+export const GITHUB_MAX_PAGES = 3;
+
+/** RFC 8288 Link 헤더에서 rel="next" 주소 */
+export function nextLink(link: string | null): string | null {
+  if (!link) return null;
+  for (const part of link.split(",")) {
+    const m = /<([^>]+)>\s*;\s*rel="?next"?/.exec(part.trim());
+    if (m) return m[1]!;
+  }
+  return null;
+}
+
+/** KEV 사본 교체 하한. 2026-12 기준 1,800건이 넘는다 */
+export const KEV_MIN_ENTRIES = 100;
+
 export function mapKev(json: any, sourceId: string): CollectorOutput {
   if (!json || !Array.isArray(json.vulnerabilities)) throw new Error("KEV 응답 형식이 예상과 다릅니다");
   const kev: KevEntry[] = json.vulnerabilities
@@ -122,22 +139,41 @@ async function collect(src: SourceConfig, ctx: CollectorContext): Promise<Collec
     case "github_advisory": {
       const headers: Record<string, string> = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" };
       if (ctx.env.GITHUB_API_TOKEN) headers.authorization = `Bearer ${ctx.env.GITHUB_API_TOKEN}`;
-      return { items: mapGithubAdvisories(await getJson(ctx, url, headers), src.id) };
+      // 수집이 한동안 멈췄다 재개돼도 빠지지 않게 Link 헤더의 다음 페이지를 따라간다 (최대 3페이지 = 300건)
+      const items: FeedItem[] = [];
+      let next: string | null = url;
+      for (let page = 0; page < GITHUB_MAX_PAGES && next; page++) {
+        const r = await fetchWithTimeout(ctx.fetch, next, { headers: { "user-agent": UA, ...headers }, timeoutMs: ctx.timeoutMs ?? 30000 });
+        if (!r.ok) throw new HttpError(r.status, next);
+        items.push(...mapGithubAdvisories(await r.json(), src.id));
+        next = nextLink(r.headers.get("link"));
+      }
+      return { items };
     }
-    case "cisa_kev":
-      return mapKev(await getJson(ctx, url), src.id);
+    case "cisa_kev": {
+      const out = mapKev(await getJson(ctx, url), src.id);
+      // 형식은 맞아도 비정상적으로 적으면 사본을 바꾸지 않는다 (빈 배열로 "실제 공격 중" 표시가 사라지는 것 방지)
+      const min = ctx.kevMinEntries ?? KEV_MIN_ENTRIES;
+      if ((out.kev?.length ?? 0) < min) throw new Error(`KEV 항목이 비정상적으로 적습니다 (${out.kev?.length ?? 0}건)`);
+      return out;
+    }
     case "hacker_news": {
       const ids = (await getJson(ctx, `${url}/topstories.json`)) as number[];
       if (!Array.isArray(ids)) throw new Error("Hacker News topstories 응답 형식이 예상과 다릅니다");
       const top = ids.slice(0, ctx.hackerNewsTopN);
+      let failed = 0;
       const items = await mapLimit(top, 8, async (id) => {
         try {
           return mapHnItem(await getJson(ctx, `${url}/item/${id}.json`), src.id);
         } catch {
+          failed++;
           return null; // 개별 항목 실패는 건너뛴다. 다음 수집에서 다시 시도된다.
         }
       });
-      return { items: items.filter((x): x is FeedItem => x !== null) };
+      const ok = items.filter((x): x is FeedItem => x !== null);
+      // 항목 조회가 전부 실패하면 출처를 실패로 기록한다 (0건 성공으로 숨기지 않는다)
+      if (top.length > 0 && ok.length === 0 && failed === top.length) throw new Error("Hacker News 항목 조회가 모두 실패했습니다");
+      return { items: ok };
     }
     case "feed": {
       const entries = parseFeed(await getText(ctx, url));

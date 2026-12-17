@@ -84,6 +84,8 @@ export function normalizeLink(link: string): string {
   try {
     const u = new URL(link.trim());
     for (const k of [...u.searchParams.keys()]) if (k.toLowerCase().startsWith("utm_")) u.searchParams.delete(k);
+    // 경로 끝 "/" 는 같은 글로 본다 (루트 제외). #앵커는 남긴다: Claude Code 변경 기록은 앵커로 버전을 구분한다
+    if (u.pathname.length > 1 && u.pathname.endsWith("/")) u.pathname = u.pathname.replace(/\/+$/, "");
     return u.toString();
   } catch {
     return link.trim();

@@ -87,6 +87,12 @@ export interface Repo {
 
   // 출처 상태
   getSourceStatuses(): Promise<Map<string, SourceStatus>>;
+  /**
+   * 이름 있는 임대(lease). 다른 인스턴스가 같은 이름을 잡고 있으면 false (리뷰 LOW: 인스턴스가 둘이어도 수집은 하나만).
+   * ttlSec 이 지나면 잡은 쪽이 죽었어도 풀린 것으로 본다.
+   */
+  acquireLease(name: string, ttlSec: number): Promise<boolean>;
+  releaseLease(name: string): Promise<void>;
   recordSourceAttempt(sourceId: string, at: string, error: string | null): Promise<void>;
 
   // 회원 프로젝트

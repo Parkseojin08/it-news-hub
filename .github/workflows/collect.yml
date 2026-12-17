@@ -30,11 +30,18 @@ jobs:
           GH_RUN_TOKEN: ${{ github.token }}
         run: |
           set -u
+          # 응답 원문(출처별 오류 메시지 등)은 공개 저장소 로그에 남기지 않고 상태 요약만 출력한다
           call() {
-            curl -sS --fail-with-body --max-time 300 -X POST \
+            code=$(curl -sS -o /tmp/collect.json -w '%{http_code}' --max-time 300 -X POST \
               -H "x-collect-token: ${COLLECT_TOKEN}" \
               -H "x-github-token: ${GH_RUN_TOKEN}" \
-              "${COLLECT_URL%/}/api/collect"
+              "${COLLECT_URL%/}/api/collect") || code=000
+            echo "HTTP ${code}"
+            if [ "${code}" = "200" ]; then
+              node -e 'const j=require("/tmp/collect.json");if(j.skipped)console.log("건너뜀:",j.skipped);for(const s of j.sources||[])console.log(s.sourceId,s.status,s.inserted??"");const m=j.matching||{};console.log("대조:",["matched","reportsCreated","pending","givenUp"].map(k=>k+"="+(m[k]??"-")).join(" "))'
+              return 0
+            fi
+            return 1
           }
           if ! call; then
             echo "첫 호출 실패, 30초 뒤 한 번 더 시도"

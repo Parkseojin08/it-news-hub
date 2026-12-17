@@ -40,6 +40,7 @@ export function applyResults(
   projectId: string,
   prev: StoredCheckResult[],
   results: PackageResult[],
+  /** reupload: 재업로드 여부. Q-04 결정으로 해결 판정에는 쓰지 않고(취약점 0개면 해결됨) 호출 맥락 기록용으로만 둔다 */
   opts: { reupload: boolean; now: string; currentKeys?: Set<string> },
 ): { rows: StoredCheckResult[]; transitions: Transition[] } {
   // 지금 의존성 전체의 name@version. 일부만 다시 계산할 때는 호출하는 쪽이 넘긴다

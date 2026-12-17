@@ -24,7 +24,7 @@ const routes = () =>
 describe("수집 (T-17~T-19)", () => {
   test("출처 하나가 실패해도 나머지는 저장, 실패 이유와 성공 시각 기록", async () => {
     const repo = new MemoryRepo();
-    const s = await runCollection({ repo, fetch: routes(), env: {}, sources: SOURCES });
+    const s = await runCollection({ repo, fetch: routes(), env: {}, sources: SOURCES, kevMinEntries: 1 });
     const by = Object.fromEntries(s.sources.map((r) => [r.sourceId, r]));
     expect(by.geeknews!.status).toBe("ok");
     expect(by.geeknews!.inserted).toBe(3);
@@ -85,8 +85,10 @@ describe("수집 중복 실행 방지", () => {
     const app = createApp({ repo, fetch, env: { COLLECT_TOKEN: "t" }, authenticate: null });
     const req = () => app.fetch(new Request("http://x/api/collect", { method: "POST", headers: { "x-collect-token": "t" } }));
     const a = req();
+    // 첫 요청이 실제로 출처 조회까지 들어간 것을 확인한 뒤 두 번째 요청을 보낸다 (시간에 기대지 않음)
+    while (calls === 0) await new Promise((r) => setTimeout(r, 1));
     const b = req();
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 0));
     release();
     const [ra, rb] = await Promise.all([a, b]);
     expect(ra.status).toBe(200);

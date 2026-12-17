@@ -15,6 +15,8 @@ export interface CollectDeps {
   hackerNewsTopN?: number;
   mailAdapter?: MailAdapter | null;
   reportPolicy?: ReportPolicy | null;
+  /** KEV 사본 교체 하한 (테스트용) */
+  kevMinEntries?: number;
   /** 잠든 출처를 깨운 뒤 다시 시도하기까지 기다리는 시간 (기본 45초) */
   retryDelayMs?: number;
   /** 출처 ID 를 지정하면 주기와 상관없이 그 출처만 실행 */
@@ -70,6 +72,7 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
     fetch: deps.fetch,
     env: deps.env,
     hackerNewsTopN: deps.hackerNewsTopN ?? sourcesConfig.hackerNewsTopN,
+    kevMinEntries: deps.kevMinEntries,
   };
   const statuses = await deps.repo.getSourceStatuses();
   const results: SourceRunResult[] = [];

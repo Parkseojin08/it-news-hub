@@ -1,3 +1,4 @@
+import semver from "semver";
 import type { PackageResult } from "./types";
 
 /**
@@ -19,6 +20,6 @@ export function sortResults(list: PackageResult[]): PackageResult[] {
     const s = (b.maxScore ?? -1) - (a.maxScore ?? -1);
     if (s !== 0) return s;
     if (a.name !== b.name) return a.name < b.name ? -1 : 1;
-    return a.version < b.version ? -1 : a.version > b.version ? 1 : 0;
+    return semver.valid(a.version) && semver.valid(b.version) ? semver.compare(a.version, b.version) : a.version < b.version ? -1 : a.version > b.version ? 1 : 0;
   });
 }

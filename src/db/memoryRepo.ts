@@ -63,6 +63,17 @@ export class MemoryRepo implements Repo {
     return new Set(cveIds.filter((c) => this.kev.has(c)));
   }
 
+  leases = new Map<string, number>();
+  async acquireLease(name: string, ttlSec: number) {
+    const now = Date.now();
+    const until = this.leases.get(name);
+    if (until && until > now) return false;
+    this.leases.set(name, now + ttlSec * 1000);
+    return true;
+  }
+  async releaseLease(name: string) {
+    this.leases.delete(name);
+  }
   async getSourceStatuses() {
     return new Map(this.sources);
   }

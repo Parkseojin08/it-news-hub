@@ -29,6 +29,11 @@ function smallestPublishedAtLeast(target: string, published: string[]): string |
   return cands[0] ?? null;
 }
 
+/** target 이상인 공개 안정 버전 중 가장 낮은 것 (메이저 무관) */
+function smallestPublishedAbove(target: string, published: string[]): string | null {
+  return published.filter((v) => semver.valid(v) && !semver.prerelease(v) && semver.gte(v, target)).sort(semver.compare)[0] ?? null;
+}
+
 /** base 보다 높은 수정 버전 중: base 와 같은 메이저에서 가장 가까운 것, 없으면 다음 메이저의 가장 낮은 것 */
 function nearestFixAbove(base: string, fixedVersions: string[]): string | null {
   const fixes = fixedVersions.filter((f) => semver.valid(f) && semver.gt(f, base)).sort(semver.compare);
@@ -53,8 +58,10 @@ export function recommend(current: string, vulns: VulnForRecommend[], info: NpmP
   const curMajor = semver.major(current);
 
   if (vulns.length === 0) {
+    // 같은 메이저의 최신 안정 버전 (현재보다 낮거나 deprecated 인 버전은 권하지 않는다)
     const sameMajor = info.versions
       .filter((v) => semver.valid(v) && !semver.prerelease(v) && semver.major(v) === curMajor)
+      .filter((v) => semver.gte(v, current) && !info.deprecated[v])
       .sort(semver.rcompare);
     return {
       recommended: sameMajor[0] ?? null,
@@ -79,7 +86,8 @@ export function recommend(current: string, vulns: VulnForRecommend[], info: NpmP
   }
 
   // 수정 버전이 레지스트리에 그대로 없으면 같은 메이저의 그 이상 가장 가까운 공개 버전을 쓴다
-  const publish = (v: string) => smallestPublishedAtLeast(v, info.versions) ?? v;
+  // 같은 메이저에 없으면 그보다 높은 가장 가까운 공개 버전(다음 메이저), 그것도 없으면 수정 버전 그대로
+  const publish = (v: string) => smallestPublishedAtLeast(v, info.versions) ?? smallestPublishedAbove(v, info.versions) ?? v;
   candidate = publish(candidate);
 
   for (let round = 0; round < MAX_ROUNDS; round++) {

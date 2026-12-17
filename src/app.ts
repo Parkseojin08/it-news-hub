@@ -15,6 +15,17 @@ import { clientKey, RateLimiter, Semaphore } from "./rateLimit";
 import { scanPackages } from "./scan";
 import * as R from "./api/routes";
 
+/** 공개 응답용 오류 요약. 내부 주소·원문은 내보내지 않는다 (리뷰 LOW) */
+export function publicError(msg: string | null): string | null {
+  if (!msg) return null;
+  const http = /HTTP (\d{3})/.exec(msg);
+  if (http) return `HTTP ${http[1]}`;
+  if (/시간 초과|abort/i.test(msg)) return "시간 초과";
+  if (/환경 변수/.test(msg)) return "설정 없음";
+  if (/형식/.test(msg)) return "응답 형식 오류";
+  return "수집 실패";
+}
+
 export interface AppDeps {
   repo: Repo;
   fetch: FetchLike;
@@ -48,19 +59,34 @@ export function createApp(deps: AppDeps) {
 
   // 상태 코드가 여러 개인 핸들러에서 응답 타입 추론을 맞추기 위한 도우미
   const send = (c: any, body: unknown, status = 200): never => c.json(body, status) as never;
-  let inflight: ReturnType<typeof runCollection> | null = null;
+  let inflight: Promise<unknown> | null = null;
   const classifier = deps.classifier ?? new Classifier();
   const origins = (deps.env.WEB_ORIGIN ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 
-  app.use("/api/*", cors({ origin: origins.length ? origins : "*", allowHeaders: ["authorization", "content-type"], allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"] }));
+  // WEB_ORIGIN 이 없으면 로컬 개발에서만 모든 출처를 허용한다. 운영(Render·NODE_ENV=production)에서는 닫는다 (리뷰 LOW)
+  const production = deps.env.NODE_ENV === "production" || deps.env.RENDER === "true";
+  if (production && origins.length === 0) console.warn("[warn] WEB_ORIGIN 이 없어 브라우저 교차 출처 요청을 모두 막습니다.");
+  app.use("/api/*", cors({ origin: origins.length ? origins : production ? () => null : "*", allowHeaders: ["authorization", "content-type"], allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"] }));
   app.use("/api/*", bodyLimit({ maxSize: 15 * 1024 * 1024, onError: (c) => c.json({ error: "파일이 너무 큽니다 (15MB 이하)" }, 413) }));
+
+  // 토큰 검증 결과를 짧게(60초) 캐시한다. 요청마다 Supabase Auth 를 부르지 않게 (리뷰 LOW)
+  const authCache = new Map<string, { user: AuthUser | null; exp: number }>();
+  const authCached = async (token: string): Promise<AuthUser | null> => {
+    const now = Date.now();
+    const hit = authCache.get(token);
+    if (hit && hit.exp > now) return hit.user;
+    const user = await deps.authenticate!(token).catch(() => null);
+    if (authCache.size >= 1000) authCache.clear();
+    authCache.set(token, { user, exp: now + 60_000 });
+    return user;
+  };
 
   // 로그인은 선택이다. 토큰이 있으면 사용자를 붙인다.
   app.use("/api/*", async (c, next) => {
     c.set("user", null);
     const h = c.req.header("authorization");
     if (h?.startsWith("Bearer ") && deps.authenticate) {
-      c.set("user", await deps.authenticate(h.slice(7)).catch(() => null));
+      c.set("user", await authCached(h.slice(7)));
     }
     await next();
   });
@@ -197,7 +223,7 @@ export function createApp(deps: AppDeps) {
         intervalMinutes: s.intervalMinutes,
         lastSuccessAt: st.get(s.id)?.lastSuccessAt ?? null,
         lastAttemptAt: st.get(s.id)?.lastAttemptAt ?? null,
-        lastError: st.get(s.id)?.lastError ?? null,
+        lastError: publicError(st.get(s.id)?.lastError ?? null),
       })),
     });
   });
@@ -214,13 +240,23 @@ export function createApp(deps: AppDeps) {
     const ghToken = c.req.header("x-github-token")?.trim();
     const runEnv = !deps.env.GITHUB_API_TOKEN && ghToken ? { ...deps.env, GITHUB_API_TOKEN: ghToken } : deps.env;
     if (!inflight) {
-      inflight = runCollection({
-        repo: deps.repo,
-        fetch: deps.fetch,
-        env: runEnv,
-        mailAdapter: deps.mailAdapter ?? null,
-        reportPolicy: deps.reportPolicy ?? null,
-      }).finally(() => {
+      inflight = (async () => {
+        // 인스턴스가 둘 이상이어도(무중단 배포 겹침 등) 수집은 하나만: DB 임대 (15분이 지나면 풀림)
+        if (!(await deps.repo.acquireLease("collect", 15 * 60))) {
+          return { startedAt: new Date().toISOString(), skipped: "다른 인스턴스가 수집 중입니다", sources: [], matching: { error: "skipped" }, reports: { error: "skipped" } };
+        }
+        try {
+          return await runCollection({
+            repo: deps.repo,
+            fetch: deps.fetch,
+            env: runEnv,
+            mailAdapter: deps.mailAdapter ?? null,
+            reportPolicy: deps.reportPolicy ?? null,
+          });
+        } finally {
+          await deps.repo.releaseLease("collect").catch(() => {});
+        }
+      })().finally(() => {
         inflight = null;
       });
     }

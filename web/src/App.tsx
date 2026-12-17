@@ -1,21 +1,17 @@
 import type { Session } from "@supabase/supabase-js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, localDeps, setSession, supabase, type FeedItem, type PackageResult, type Pkg, type SourceInfo } from "./api";
+import { fmt, safeHref, sortLikeServer } from "./lib";
 import { ScanTable } from "./ScanTable";
 
 type Tab = "scan" | "feed" | "projects";
 
-const readFile = (f: File) => f.text();
-/** http·https 링크만 건다. 서버가 이미 거르지만 화면에서도 한 번 더 확인한다 */
-const safeHref = (link: string) => {
-  try {
-    const u = new URL(link);
-    return u.protocol === "http:" || u.protocol === "https:" ? u.href : undefined;
-  } catch {
-    return undefined;
-  }
+/** 같은 파일을 다시 골라도 onChange 가 일어나도록 선택을 비운다 */
+const takeFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const f = e.target.files?.[0];
+  e.target.value = "";
+  return f;
 };
-const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("ko-KR") : "-");
 
 function ScanTab() {
   const [results, setResults] = useState<PackageResult[] | null>(null);
@@ -23,12 +19,22 @@ function ScanTab() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // 페이지를 열 때 브라우저에 저장된 목록으로 재점검
+  const [hasSaved, setHasSaved] = useState(() => (localDeps.load()?.length ?? 0) > 0);
+
+  // 페이지를 열 때 브라우저에 저장된 목록으로 재점검 (탭을 떠나면 결과를 버린다)
   useEffect(() => {
     const saved = localDeps.load();
     if (!saved?.length) return;
+    let alive = true;
     setBusy(true);
-    api.scan(saved).then((r) => setResults(r.results)).catch((e) => setError(e.message)).finally(() => setBusy(false));
+    api
+      .scan(saved)
+      .then((r) => alive && setResults(r.results))
+      .catch((e) => alive && setError((e as Error).message))
+      .finally(() => alive && setBusy(false));
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const onFile = async (f: File | undefined) => {
@@ -36,8 +42,9 @@ function ScanTab() {
     setError(null);
     setBusy(true);
     try {
-      const r = await api.scanLockfile(await readFile(f));
+      const r = await api.scanLockfile(await f.text());
       localDeps.save(r.packages);
+      setHasSaved(true);
       setResults(r.results);
       setSkipped(r.skipped);
     } catch (e) {
@@ -50,6 +57,7 @@ function ScanTab() {
   const failed = results?.filter((r) => r.state === "failed") ?? [];
   const retryFailed = async () => {
     setBusy(true);
+    setError(null);
     try {
       const r = await api.scan(failed.map(({ name, version }) => ({ name, version })));
       const fixed = new Map(r.results.map((x) => [`${x.name}@${x.version}`, x]));
@@ -67,12 +75,17 @@ function ScanTab() {
         <code>package-lock.json</code>을 올리면 패키지별 취약점, 권장 버전, 지원 중단 여부를 보여줍니다. 비회원의 의존성 목록은 이 브라우저에만
         저장됩니다.
       </p>
-      <input type="file" accept=".json,application/json" onChange={(e) => onFile(e.target.files?.[0])} disabled={busy} />
-      {results && (
+      <label>
+        package-lock.json 선택{" "}
+        <input type="file" accept=".json,application/json" onChange={(e) => onFile(takeFile(e))} disabled={busy} />
+      </label>
+      {(results || hasSaved) && (
         <button
           onClick={() => {
             localDeps.clear();
+            setHasSaved(false);
             setResults(null);
+            setError(null);
           }}
         >
           저장한 목록 지우기
@@ -132,10 +145,7 @@ function FeedTab() {
   useEffect(() => {
     setItems([]);
     setNext(null);
-    load(null);
-    return () => {
-      reqId.current++; // 언마운트·필터 변경 뒤 도착한 응답은 버린다
-    };
+    load(null); // 새 요청이 요청 번호를 올리므로 이전 필터의 응답은 버려진다
   }, [load]);
   useEffect(() => {
     let alive = true;
@@ -216,10 +226,10 @@ function ProjectsTab() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const refresh = () => api.projects().then((r) => setList(r.projects)).catch((e) => setError(e.message));
+  const refresh = useCallback(() => api.projects().then((r) => setList(r.projects)).catch((e) => setError((e as Error).message)), []);
   useEffect(() => {
     refresh();
-  }, []);
+  }, [refresh]);
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
@@ -231,27 +241,39 @@ function ProjectsTab() {
       setBusy(false);
     }
   };
-  const openProject = (id: string) => run(async () => setOpen(await api.project(id)));
+  // 마지막으로 연 프로젝트의 응답만 반영한다
+  const openReq = useRef(0);
+  const openProject = (id: string) =>
+    run(async () => {
+      const n = ++openReq.current;
+      const p = await api.project(id);
+      if (n === openReq.current) setOpen(p);
+    });
 
   return (
     <section>
       <h3>새 프로젝트</h3>
-      <input placeholder="프로젝트 이름" value={name} onChange={(e) => setName(e.target.value)} />
-      <input
-        type="file"
-        accept=".json,application/json"
-        disabled={busy || !name.trim()}
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) run(async () => { const r = await api.createProject(name.trim(), await f.text()); setName(""); await refresh(); await openProject(r.project.id); });
-        }}
-      />
+      <label>
+        프로젝트 이름 <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
+      </label>{" "}
+      <label>
+        lock 파일{" "}
+        <input
+          type="file"
+          accept=".json,application/json"
+          disabled={busy || !name.trim()}
+          onChange={(e) => {
+            const f = takeFile(e);
+            if (f) run(async () => { const r = await api.createProject(name.trim(), await f.text()); setName(""); await refresh(); await openProject(r.project.id); });
+          }}
+        />
+      </label>
       {error && <p className="error">{error}</p>}
       <h3>내 프로젝트</h3>
       <ul>
         {list.map((p) => (
           <li key={p.id}>
-            <button className="link" onClick={() => openProject(p.id)}>{p.name}</button> <span className="muted">{fmt(p.updatedAt)}</span>
+            <button className="link" disabled={busy} onClick={() => openProject(p.id)}>{p.name}</button> <span className="muted">{fmt(p.updatedAt)}</span>
           </li>
         ))}
       </ul>
@@ -260,7 +282,7 @@ function ProjectsTab() {
           <h3>{open.project.name}</h3>
           <label>
             lock 파일 다시 올리기{" "}
-            <input type="file" accept=".json,application/json" disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) run(async () => { await api.reupload(open.project.id, await f.text()); await openProject(open.project.id); }); }} />
+            <input type="file" accept=".json,application/json" disabled={busy} onChange={(e) => { const f = takeFile(e); if (f) run(async () => { await api.reupload(open.project.id, await f.text()); await openProject(open.project.id); }); }} />
           </label>
           <button disabled={busy} onClick={() => run(async () => { await api.recheck(open.project.id); await openProject(open.project.id); })}>다시 점검</button>{" "}
           <button
@@ -283,12 +305,6 @@ function ProjectsTab() {
   );
 }
 
-// 저장된 결과는 DB 에서 순서 없이 오므로 서버와 같은 규칙으로 정렬한다
-function sortLikeServer(list: PackageResult[]): PackageResult[] {
-  const rank = (p: PackageResult) => (p.activelyExploited ? 0 : p.vulns.length ? 1 : p.deprecated ? 2 : p.state === "failed" ? 3 : 4);
-  return [...list].sort((a, b) => rank(a) - rank(b) || (b.maxScore ?? -1) - (a.maxScore ?? -1) || (a.name + a.version < b.name + b.version ? -1 : 1));
-}
-
 export function App() {
   const [tab, setTab] = useState<Tab>("scan");
   const [sess, setSess] = useState<Session | null>(null);
@@ -302,6 +318,7 @@ export function App() {
     const { data } = supabase.auth.onAuthStateChange((_e, s) => {
       setSession(s);
       setSess(s);
+      if (!s) setTab((t) => (t === "projects" ? "scan" : t)); // 로그아웃하면 빈 화면이 남지 않게
     });
     return () => data.subscription.unsubscribe();
   }, []);
@@ -327,7 +344,7 @@ export function App() {
           )}
         </div>
       </header>
-      <nav>
+      <nav aria-label="탭">
         {(
           [
             ["scan", "점검"],
@@ -335,7 +352,7 @@ export function App() {
             ...(sess ? [["projects", "내 프로젝트"]] : []),
           ] as [Tab, string][]
         ).map(([id, label]) => (
-          <button key={id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
+          <button key={id} className={tab === id ? "on" : ""} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
             {label}
           </button>
         ))}

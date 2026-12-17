@@ -15,10 +15,12 @@ function roundup(x: number): number {
 }
 
 export function cvss3BaseScore(vector: string): number | null {
-  const m = /^CVSS:3\.[01]\/(.*)$/.exec(vector.trim());
+  const m = /^CVSS:3\.([01])\/(.*)$/.exec(vector.trim());
   if (!m) return null;
   const parts: Record<string, string> = {};
-  for (const kv of m[1]!.split("/")) {
+  // 3.0 은 단순 올림, 3.1 은 부동소수 오차를 없앤 Roundup (FIRST 명세)
+  const round = m[1] === "0" ? (x: number) => Math.ceil(x * 10) / 10 : roundup;
+  for (const kv of m[2]!.split("/")) {
     const [k, v] = kv.split(":");
     if (k && v) parts[k] = v;
   }
@@ -43,8 +45,8 @@ export function cvss3BaseScore(vector: string): number | null {
   const exploitability = 8.22 * av * ac * pr! * ui;
   if (impact <= 0) return 0;
   return changed
-    ? roundup(Math.min(1.08 * (impact + exploitability), 10))
-    : roundup(Math.min(impact + exploitability, 10));
+    ? round(Math.min(1.08 * (impact + exploitability), 10))
+    : round(Math.min(impact + exploitability, 10));
 }
 
 /** v3 벡터를 계산할 수 없을 때 정렬에만 쓰는 등급 대표값 (CVSS 등급 구간의 대표값) */

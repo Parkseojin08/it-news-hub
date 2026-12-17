@@ -112,7 +112,8 @@ export async function scanPackages(pkgs: PackageRef[], deps: ScanDeps): Promise<
   try {
     kev = await deps.kevLookup([...cveSet].sort());
   } catch (e) {
-    kevError = `KEV 사본 조회 실패: ${(e as Error).message}`;
+    console.error("[scan] KEV 사본 조회 실패:", e);
+    kevError = "KEV 사본 조회 실패 (잠시 뒤 다시 점검해 주세요)"; // DB 오류 원문은 응답에 넣지 않는다
   }
 
   const results = pkgs.map((p, i) => {

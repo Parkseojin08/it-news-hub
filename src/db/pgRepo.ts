@@ -139,6 +139,18 @@ export class PgRepo implements Repo {
     return new Set(rows.map((r: any) => r.cve_id as string));
   }
 
+  // 임대는 source_status 의 "__lease:<이름>" 행으로 둔다 (last_attempt_at = 잡은 시각). 공개 출처 목록에는 나오지 않는다
+  async acquireLease(name: string, ttlSec: number) {
+    const rows = await this.sql`
+      insert into source_status (source_id, last_attempt_at) values (${"__lease:" + name}, now())
+      on conflict (source_id) do update set last_attempt_at = now()
+      where source_status.last_attempt_at is null or source_status.last_attempt_at < now() - make_interval(secs => ${ttlSec})
+      returning source_id`;
+    return rows.length > 0;
+  }
+  async releaseLease(name: string) {
+    await this.sql`update source_status set last_attempt_at = null where source_id = ${"__lease:" + name}`;
+  }
   async getSourceStatuses() {
     const rows = await this.sql`select * from source_status`;
     return new Map<string, SourceStatus>(

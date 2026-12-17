@@ -33,6 +33,12 @@ jobs:
       - name: Web install
         working-directory: web
         run: bun install --frozen-lockfile
+      - name: Web lint (react-hooks 포함)
+        working-directory: web
+        run: bun run lint
+      - name: Web tests
+        working-directory: web
+        run: bun run test
       - name: Web build (tsc + vite)
         working-directory: web
         run: bun run build

@@ -74,6 +74,19 @@
 | D-26 | 잠든 출처가 502·503·504·시간 초과를 내면 45초 뒤 한 번 더 시도 | RSSHub(Render 무료)는 잠들어 있다가 첫 요청에 502 를 주고, 다음 수집 때쯤 다시 잠든다 |
 | D-27 | RSSHub 이미지를 2026-12-14 빌드 다이제스트로 고정 | `latest` 는 재배포마다 검증 안 된 버전이 들어온다 |
 
+## 2026-12-17 리뷰 반영 (LOW)
+
+| ID | 내용 |
+| --- | --- |
+| D-28 | 공개 응답에 내부 오류 원문을 넣지 않는다: 점검의 KEV 실패는 고정 문구, `/api/sources` 의 `lastError` 는 "HTTP 502"·"시간 초과" 같은 요약. 수집 워크플로 로그도 출처별 상태만 출력 |
+| D-29 | 수집은 DB 임대(`source_status` 의 `__lease:collect`, 15분)로 인스턴스가 둘이어도 하나만 돈다. 잡지 못하면 `{skipped}` 200 |
+| D-30 | 토큰 검증 결과를 60초 캐시. 운영(`RENDER=true` 또는 `NODE_ENV=production`)에서 `WEB_ORIGIN` 이 없으면 CORS 를 닫는다 |
+| D-31 | `projects.user_id` → `auth.users` 외래키(on delete cascade, 0004). 탈퇴 시 메일 주소 등이 남지 않는다 |
+| D-32 | CVSS 3.0 은 단순 올림, 3.1 은 Roundup. 같은 이름 버전은 semver 순. 취약점 없을 때 현재보다 낮거나 deprecated 인 버전은 권하지 않는다. 수정 버전이 같은 메이저에 공개되지 않았으면 다음 공개 버전 |
+| D-33 | Hacker News 항목이 전부 실패하면 출처 실패. KEV 가 100건 미만이면 사본을 바꾸지 않는다. GitHub Advisory 는 Link 헤더로 최대 3페이지(300건) |
+| D-34 | lock v1 별칭(`npm:실제@버전`)을 실제 패키지로 점검. 링크 끝 `/` 는 같은 글로 본다(앵커는 구분: Claude Code 변경 기록). 분류 키워드에서 rest·api·dom·db·ml·server 를 빼고 구문으로 |
+| D-35 | 웹: 프로젝트 열기도 마지막 요청만 반영, 같은 파일 다시 선택 가능, 로그아웃하면 점검 탭으로, 입력에 label, 탭에 aria-current, 저장 목록 형식 검증. ESLint(react-hooks) 와 순수 함수 테스트를 CI 에 추가 |
+
 ## 멈춘 곳
 
 - 없음. RSSHub 는 수정하지 않았고 코드를 포함하지 않는다.

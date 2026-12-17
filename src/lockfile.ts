@@ -80,7 +80,11 @@ export function parseLockfile(text: string): LockParseResult {
     const walk = (deps: Record<string, any>) => {
       for (const [name, entry] of Object.entries(deps)) {
         if (!entry || typeof entry !== "object") continue;
-        add(name, entry.version);
+        // 별칭 의존성: "npm:실제이름@버전" (v1)
+        const alias = typeof entry.version === "string" ? /^npm:((?:@[^/]+\/)?[^@]+)@(.+)$/.exec(entry.version) : null;
+        if (alias) add(alias[1]!, alias[2]);
+        else if (typeof entry.resolved === "string" && NON_REGISTRY.test(entry.resolved)) skipped.set(`${name}@${entry.resolved}`, { name, version: entry.resolved });
+        else add(name, entry.version);
         if (entry.dependencies && typeof entry.dependencies === "object") walk(entry.dependencies);
       }
     };

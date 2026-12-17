@@ -5,13 +5,13 @@
 | 구성 | 위치 | 상태 |
 | --- | --- | --- |
 | 저장소 | https://github.com/Parkseojin08/it-news-hub (공개) | main |
-| 백엔드 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | live. main 푸시 시 자동 배포 (Render GitHub 앱 연결). 대시보드에서 Auto-Deploy 를 "After CI Checks Pass" 로 두면 CI(`ci.yml`) 통과 커밋만 배포된다 |
+| 백엔드 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | live. main 푸시 후 CI(`ci.yml`)가 통과하면 자동 배포 (Auto-Deploy: After CI Checks Pass, 2026-12-17 확인) |
 | API 문서 | https://it-news-hub-api.onrender.com/api/reference | 동작 |
-| 웹 | Vercel `it-news-hub` https://it-news-hub-pi.vercel.app | READY. 프로젝트 설정에 루트 디렉터리 `web` 저장(2026-12-17). Git 자동 배포는 연결되지 않아, 웹을 고치면 저장소 main 을 출처로 다시 배포한다(커넥터 또는 대시보드 Redeploy). 대시보드 Settings → Git 에서 저장소를 연결하면 자동 배포 |
+| 웹 | Vercel `it-news-hub` https://it-news-hub-pi.vercel.app | READY. 2026-12-17 저장소 연결(Settings → Git). main 푸시 시 자동 배포, 루트 디렉터리 `web` |
 | DB | Supabase `it-news-hub` (ap-northeast-2) | 마이그레이션 0001~0004 적용. API 가 `DATABASE_URL` 로 접속 |
 | RSSHub | Render `it-news-hub-rsshub` (무료 Docker, 싱가포르) https://it-news-hub-rsshub.onrender.com | live. 공식 이미지를 다이제스트로 고정 (`rsshub/Dockerfile`) |
 | 예약 수집 ① | GitHub Actions `collect` (매시 7·37분 UTC) | 켜짐. 실제로는 늦거나 빠진다 (켠 뒤 21시간에 2회) |
-| 예약 수집 ② | Supabase pg_cron `it-news-hub-collect` (매시 17·47분 UTC) | 등록됨. Vault 에 `collect_token` 을 넣어야 호출한다 (아래) |
+| 예약 수집 ② | Supabase pg_cron `it-news-hub-collect` (매시 17·47분 UTC) | 동작. Vault `collect_token` 등록, 2026-12-17 호출 200 확인. 토큰이 없는 호출이라 GitHub Advisory 는 건너뛴다 (D-36) |
 | CI | GitHub Actions `ci` | 푸시·PR 마다 서버 테스트·타입 검사, 웹 린트·테스트·빌드 |
 
 넣어 둔 값:
@@ -19,12 +19,11 @@
 - Render API: `DATABASE_URL`, `COLLECT_TOKEN`(비밀값), `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable 키), `WEB_ORIGIN`, `WEB_BASE_URL`, `RSSHUB_BASE_URL`
 - Render RSSHub: `NODE_ENV=production`, `CACHE_TYPE=memory`
 - GitHub Secrets: `COLLECT_URL`, `COLLECT_TOKEN`
-- Supabase Vault: `collect_url`
+- Supabase Vault: `collect_url`, `collect_token`
 - Vercel: `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
 
 아직 없는 값 (비밀값이라 사용자가 넣는다):
 
-- Supabase Vault `collect_token`: SQL 편집기에서 `select vault.create_secret('<COLLECT_TOKEN 과 같은 값>', 'collect_token');`
 - Render API `RESEND_API_KEY`, `MAIL_FROM` (메일 보고), 선택 `GITHUB_API_TOKEN`
 - Supabase Auth GitHub 공급자(Client ID·Secret), Site URL·Redirect URL
 

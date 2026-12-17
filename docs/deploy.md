@@ -25,7 +25,8 @@
 아직 없는 값 (비밀값이라 사용자가 넣는다):
 
 - Render API `RESEND_API_KEY`, `MAIL_FROM` (메일 보고). `GITHUB_API_TOKEN` 은 만료일(발급 후 약 1년)에 다시 발급해 바꾼다
-- Supabase Auth GitHub 공급자(Client ID·Secret), Site URL·Redirect URL
+
+GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `https://nznqkaxpbmpmfyjxqcih.supabase.co/auth/v1/callback`), Supabase GitHub 공급자 켬, Site URL `https://it-news-hub-pi.vercel.app`, Redirect URL `https://it-news-hub-pi.vercel.app/**`. `/auth/v1/authorize?provider=github` 가 GitHub 로 302 이동하는 것까지 확인.
 
 ## 1. 백엔드 API·수집기 (Render 무료 웹 서비스)
 

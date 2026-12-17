@@ -109,6 +109,15 @@ export class MemoryRepo implements Repo {
     for (const m of [...this.matches]) if (m.endsWith(`|${id}`)) this.matches.delete(m);
     this.reports = this.reports.filter((r) => r.projectId !== id);
   }
+  async updateProject(id: string, patch: { name?: string; notifyEmail?: string | null }) {
+    this.writes.push("updateProject");
+    const p = this.projects.get(id);
+    if (!p) return null;
+    if (patch.name !== undefined) p.name = patch.name;
+    if (patch.notifyEmail !== undefined) p.notifyEmail = patch.notifyEmail;
+    p.updatedAt = this.now();
+    return { ...p };
+  }
   async replaceDependencies(projectId: string, deps: PackageRef[]) {
     this.writes.push("replaceDependencies");
     this.deps.set(projectId, [...deps]);
@@ -197,5 +206,11 @@ export class MemoryRepo implements Repo {
     r.lastError = error;
     r.attempts += 1;
     if (state === "sent") r.sentAt = at;
+  }
+  async listReports(projectId: string, limit: number) {
+    return this.reports
+      .filter((r) => r.projectId === projectId)
+      .sort((a, b) => b.id - a.id)
+      .slice(0, limit);
   }
 }

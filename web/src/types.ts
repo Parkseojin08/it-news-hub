@@ -53,7 +53,24 @@ export interface SourceInfo {
 export interface ProjectSummary {
   id: string;
   name: string;
+  /** 알림 메일 (null 이면 알림 꺼짐) */
+  notifyEmail: string | null;
   updatedAt: string;
+}
+export interface ReportList {
+  /** 서버에 메일 발송 서비스가 설정돼 있는지 (false 면 기록만 남는다) */
+  mailConfigured: boolean;
+  reports: {
+    id: number;
+    packageName: string;
+    version: string;
+    vulnIds: string[];
+    recommended: string | null;
+    state: "pending" | "sent" | "failed" | "off";
+    attempts: number;
+    createdAt: string;
+    sentAt: string | null;
+  }[];
 }
 export interface ProjectSaveResponse {
   project: ProjectSummary;

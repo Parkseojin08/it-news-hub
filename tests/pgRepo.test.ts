@@ -147,6 +147,17 @@ describe("PgRepo (실제 PostgreSQL)", () => {
     expect((await repo.listUnsentReports(2))[0]!.attempts).toBe(1);
     await repo.markReport(r1!.id, "sent", null, "2026-12-01T00:00:00.000Z");
     expect(await repo.listUnsentReports(2)).toEqual([]);
+    await repo.createReport({ projectId: p.id, packageName: "a", dedupKey: "k2", toEmail: null, payload: { projectName: "proj", packageName: "a", version: "3.0.0", vulnIds: ["Y"], recommended: null } });
+    expect((await repo.listReports(p.id, 10)).map((r) => [r.dedupKey, r.state, r.sentAt !== null])).toEqual([
+      ["k2", "pending", false],
+      ["k1", "sent", true],
+    ]);
+
+    // 이름·알림 메일 바꾸기: 주지 않은 값은 그대로
+    expect(await repo.updateProject(p.id, { notifyEmail: null })).toMatchObject({ name: "proj", notifyEmail: null });
+    expect(await repo.updateProject(p.id, { name: "renamed" })).toMatchObject({ name: "renamed", notifyEmail: null });
+    expect(await repo.updateProject(p.id, { notifyEmail: "b@example.com" })).toMatchObject({ name: "renamed", notifyEmail: "b@example.com" });
+    expect(await repo.updateProject("00000000-0000-4000-8000-000000000000", { name: "x" })).toBeNull();
 
     const [advRow] = await repo.insertFeedItems([adv(999, "2026-12-01T00:00:00.000Z")]);
     await repo.markAdvisoryMatch(advRow!.id, p.id);

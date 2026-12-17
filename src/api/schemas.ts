@@ -145,6 +145,32 @@ export const ProjectDetailResponseSchema = z
   })
   .openapi("ProjectDetailResponse");
 
+export const UpdateProjectBodySchema = z
+  .object({
+    name: z.string().optional().openapi({ description: "새 이름 (1~100자)" }),
+    notify: z.boolean().optional().openapi({ description: "true 면 GitHub 계정 메일로 알림, false 면 알림 끔" }),
+  })
+  .openapi("UpdateProjectBody");
+
+export const ReportListResponseSchema = z
+  .object({
+    mailConfigured: z.boolean().openapi({ description: "서버에 메일 발송 서비스가 설정돼 있는지. false 면 기록만 남고 메일은 나가지 않는다" }),
+    reports: z.array(
+      z.object({
+        id: z.number(),
+        packageName: z.string(),
+        version: z.string(),
+        vulnIds: z.array(z.string()),
+        recommended: z.string().nullable(),
+        state: z.enum(["pending", "sent", "failed", "off"]).openapi({ description: "off: 알림을 끈 상태에서 생긴 기록 (보내지 않음)" }),
+        attempts: z.number(),
+        createdAt: z.string(),
+        sentAt: z.string().nullable(),
+      }),
+    ),
+  })
+  .openapi("ReportListResponse");
+
 export const ProjectIdParamSchema = z.object({
   id: z.string().uuid().openapi({ param: { name: "id", in: "path" }, example: "3f0e1c2a-0000-4000-8000-000000000000" }),
 });

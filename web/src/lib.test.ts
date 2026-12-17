@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parsePkgList, safeHref, sortLikeServer, stateOf } from "./lib";
+import { friendlyError, parsePkgList, safeHref, sortLikeServer, stateOf, tabFromHash } from "./lib";
 import type { PackageResult } from "./types";
 
 const r = (name: string, version: string, over: Partial<PackageResult> = {}): PackageResult => ({
@@ -48,5 +48,25 @@ describe("stateOf", () => {
     expect(stateOf(r("a", "1", { state: "failed", deprecated: "x" }))).toBe("fail");
     expect(stateOf(r("a", "1", { deprecated: "x" }))).toBe("dep");
     expect(stateOf(r("a", "1"))).toBe("ok");
+  });
+});
+
+describe("tabFromHash", () => {
+  test("알려진 탭만, 나머지는 점검", () => {
+    expect(tabFromHash("#feed")).toBe("feed");
+    expect(tabFromHash("projects")).toBe("projects");
+    expect(tabFromHash("")).toBe("scan");
+    expect(tabFromHash("#access_token=abc&type=bearer")).toBe("scan");
+  });
+});
+
+describe("friendlyError", () => {
+  test("연결 실패·시간 초과·서버 깨어나는 중은 한국어 안내, 서버 문장은 그대로", () => {
+    expect(friendlyError("network")).toContain("연결하지 못했습니다");
+    expect(friendlyError("timeout")).toContain("너무 늦습니다");
+    expect(friendlyError("http", 503, "Service Unavailable")).toContain("깨어나는 중");
+    expect(friendlyError("http", 401, "x")).toContain("다시 로그인");
+    expect(friendlyError("http", 429, "요청이 너무 많습니다. 30초 뒤에 다시 시도해 주세요")).toBe("요청이 너무 많습니다. 30초 뒤에 다시 시도해 주세요");
+    expect(friendlyError("http", 500)).toBe("요청을 처리하지 못했습니다 (500).");
   });
 });

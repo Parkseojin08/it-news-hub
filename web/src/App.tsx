@@ -1,34 +1,17 @@
 import type { Session } from "@supabase/supabase-js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, localDeps, setSession, supabase, type FeedItem, type PackageResult, type Pkg, type SourceInfo } from "./api";
+import type { ProjectSummary } from "./types";
 import { DropZone, FileButton } from "./FilePick";
-import { fmt, fmtShort, safeHref, sortLikeServer } from "./lib";
+import { fmt, fmtShort, safeHref, sortLikeServer, tabFromHash, type Tab } from "./lib";
 import { useReveal } from "./motion";
+import { Notify } from "./Notify";
 import { ScanTable } from "./ScanTable";
+import { Alert, Boundary, Busy } from "./Status";
 import { Summary } from "./Summary";
 import { ThemeToggle } from "./Theme";
 
-type Tab = "scan" | "feed" | "projects";
-
 const msg = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
-
-function Busy({ text }: { text: string }) {
-  return (
-    <p className="busy" role="status">
-      <span className="spin" aria-hidden="true" />
-      {text}
-    </p>
-  );
-}
-
-function Alert({ text }: { text: string | null }) {
-  if (!text) return null;
-  return (
-    <p className="alert" role="alert">
-      {text}
-    </p>
-  );
-}
 
 function ScanTab() {
   const [results, setResults] = useState<PackageResult[] | null>(null);
@@ -39,7 +22,7 @@ function ScanTab() {
 
   const [hasSaved, setHasSaved] = useState(() => (localDeps.load()?.length ?? 0) > 0);
 
-  // 페이지를 열 때 브라우저에 저장된 목록으로 재점검 (탭을 떠나면 결과를 버린다)
+  // 페이지를 열 때 브라우저에 저장된 목록으로 한 번 재점검한다 (탭을 오가도 결과는 남는다)
   useEffect(() => {
     const saved = localDeps.load();
     if (!saved?.length) return;
@@ -54,6 +37,20 @@ function ScanTab() {
       alive = false;
     };
   }, []);
+
+  const rescanSaved = async () => {
+    const saved = localDeps.load();
+    if (!saved?.length) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setResults((await api.scan(saved)).results);
+    } catch (e) {
+      setError(msg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const onFile = async (f: File) => {
     setError(null);
@@ -117,7 +114,7 @@ function ScanTab() {
       </section>
 
       {busy && <Busy text="점검 중입니다. 패키지가 많으면 조금 걸립니다." />}
-      <Alert text={error} />
+      <Alert text={error} onRetry={!results && hasSaved && !busy ? rescanSaved : undefined} />
 
       {results && (
         <>
@@ -233,7 +230,7 @@ function FeedTab() {
         </div>
       </div>
 
-      <Alert text={error} />
+      <Alert text={error} onRetry={busy ? undefined : () => load(items.length ? next : null)} />
       {!busy && items.length === 0 && !error && <p className="empty">조건에 맞는 항목이 없습니다.</p>}
       <ol className="feed" ref={list}>
         {items.map((it) => (
@@ -298,11 +295,12 @@ function FeedTab() {
 const STATUS_LABEL: Record<string, string> = { none: "-", change_required: "변경 필요", resolved: "해결됨" };
 
 function ProjectsTab() {
-  const [list, setList] = useState<{ id: string; name: string; updatedAt: string }[] | null>(null);
+  const [list, setList] = useState<ProjectSummary[] | null>(null);
   const [open, setOpen] = useState<Awaited<ReturnType<typeof api.project>> | null>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
 
   const refresh = useCallback(() => api.projects().then((r) => setList(r.projects)).catch((e) => setError(msg(e))), []);
   useEffect(() => {
@@ -325,7 +323,10 @@ function ProjectsTab() {
     run(async () => {
       const n = ++openReq.current;
       const p = await api.project(id);
-      if (n === openReq.current) setOpen(p);
+      if (n === openReq.current) {
+        setOpen(p);
+        setRenaming(null);
+      }
     });
   const create = (f: File) =>
     run(async () => {
@@ -341,7 +342,7 @@ function ProjectsTab() {
         <h1>내 프로젝트</h1>
         <p className="lead">lock 파일을 프로젝트로 저장해 두면 새 권고가 나올 때 다시 확인하고, 해당되면 메일로 알려줍니다.</p>
       </section>
-      <Alert text={error} />
+      <Alert text={error} onRetry={list === null && !busy ? refresh : undefined} />
       <div className="proj">
         <aside>
           <form className="new" onSubmit={(e) => e.preventDefault()}>
@@ -377,7 +378,40 @@ function ProjectsTab() {
           {open && (
             <>
               <div className="phead">
-                <h2>{open.project.name}</h2>
+                {renaming === null ? (
+                  <h2>
+                    {open.project.name}{" "}
+                    <button className="link" disabled={busy} onClick={() => setRenaming(open.project.name)}>
+                      이름 바꾸기
+                    </button>
+                  </h2>
+                ) : (
+                  <form
+                    className="rename"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const name = renaming.trim();
+                      if (!name) return;
+                      run(async () => {
+                        const r = await api.updateProject(open.project.id, { name });
+                        setOpen({ ...open, project: { ...open.project, name: r.project.name } });
+                        setRenaming(null);
+                        await refresh();
+                      });
+                    }}
+                  >
+                    <label htmlFor="rename" className="sr">
+                      새 이름
+                    </label>
+                    <input id="rename" value={renaming} maxLength={100} onChange={(e) => setRenaming(e.target.value)} autoFocus />
+                    <button className="btn sm" disabled={busy || !renaming.trim()}>
+                      저장
+                    </button>
+                    <button type="button" className="btn ghost sm" onClick={() => setRenaming(null)}>
+                      취소
+                    </button>
+                  </form>
+                )}
                 <div className="row">
                   <FileButton
                     label="lock 파일 다시 올리기"
@@ -418,6 +452,12 @@ function ProjectsTab() {
                 </div>
               </div>
               <Summary results={open.checks.map((c) => c.result)} />
+              <Notify
+                key={open.project.id}
+                projectId={open.project.id}
+                notifyEmail={open.project.notifyEmail}
+                onChanged={(notifyEmail) => setOpen({ ...open, project: { ...open.project, notifyEmail } })}
+              />
               <ScanTable
                 results={sortLikeServer(open.checks.map((c) => c.result))}
                 statusOf={(r) => STATUS_LABEL[open.checks.find((c) => c.packageName === r.name && c.installedVersion === r.version)?.status ?? "none"]}
@@ -430,9 +470,43 @@ function ProjectsTab() {
   );
 }
 
+/** 로그인하지 않고 #projects 로 들어왔을 때 */
+function LoginGate({ onLogin, ready }: { onLogin: () => void; ready: boolean }) {
+  return (
+    <section className="gate">
+      <h1>내 프로젝트</h1>
+      <p className="lead">lock 파일을 프로젝트로 저장하고 새 권고 알림을 받으려면 GitHub로 로그인하세요. 저장소 권한은 요청하지 않습니다.</p>
+      {ready ? (
+        <button className="btn" onClick={onLogin}>
+          GitHub 로그인
+        </button>
+      ) : (
+        <p className="mut">로그인 설정이 없어 이 기능을 쓸 수 없습니다.</p>
+      )}
+    </section>
+  );
+}
+
 export function App() {
-  const [tab, setTab] = useState<Tab>("scan");
+  const [tab, setTabState] = useState<Tab>(() => tabFromHash(window.location.hash));
+  // 한 번 연 탭은 숨기기만 하고 지우지 않는다 (돌아와도 다시 불러오지 않게)
+  const [seen, setSeen] = useState<Set<Tab>>(() => new Set([tabFromHash(window.location.hash)]));
   const [sess, setSess] = useState<Session | null>(null);
+
+  const show = useCallback((t: Tab) => {
+    setTabState(t);
+    setSeen((s) => (s.has(t) ? s : new Set(s).add(t)));
+  }, []);
+  // 주소(#feed 등)로 탭을 고른다: 새로고침·뒤로 가기·링크 공유가 된다
+  const go = (t: Tab) => {
+    window.location.hash = t;
+    show(t);
+  };
+  useEffect(() => {
+    const on = () => show(tabFromHash(window.location.hash));
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, [show]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -440,32 +514,58 @@ export function App() {
       setSession(data.session);
       setSess(data.session);
     });
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => {
+    const { data } = supabase.auth.onAuthStateChange((event, s) => {
       setSession(s);
       setSess(s);
-      if (!s) setTab((t) => (t === "projects" ? "scan" : t)); // 로그아웃하면 빈 화면이 남지 않게
+      // 로그인 전에 보던 탭으로 돌아간다 (로그인 응답이 주소의 # 을 쓰기 때문)
+      if (event === "SIGNED_IN") {
+        const back = sessionStorage.getItem("itnh.afterLogin");
+        sessionStorage.removeItem("itnh.afterLogin");
+        if (back) {
+          window.location.hash = tabFromHash(back);
+          show(tabFromHash(back));
+        }
+      }
     });
     return () => data.subscription.unsubscribe();
-  }, []);
+  }, [show]);
 
-  // repo 권한은 요청하지 않는다 (기본 범위만)
-  const login = () => supabase?.auth.signInWithOAuth({ provider: "github", options: { redirectTo: window.location.href } });
+  // repo 권한은 요청하지 않는다 (기본 범위만). 돌아올 주소에는 # 을 붙이지 않는다
+  const login = () => {
+    sessionStorage.setItem("itnh.afterLogin", tab);
+    supabase?.auth.signInWithOAuth({ provider: "github", options: { redirectTo: window.location.origin + window.location.pathname } });
+  };
+  const logout = async () => {
+    await supabase?.auth.signOut();
+    if (tab === "projects") go("scan");
+  };
   const meta = sess?.user.user_metadata as { user_name?: string; avatar_url?: string } | undefined;
-  const tabs: [Tab, string][] = [["scan", "점검"], ["feed", "피드"], ...(sess ? ([["projects", "내 프로젝트"]] as [Tab, string][]) : [])];
+  const tabs: [Tab, string][] = [["scan", "점검"], ["feed", "피드"], ["projects", "내 프로젝트"]];
 
   return (
     <>
+      <a
+        className="skip"
+        href="#main"
+        onClick={(e) => {
+          // 주소의 # 은 탭을 뜻하므로 바꾸지 않고 본문으로 초점만 옮긴다
+          e.preventDefault();
+          document.getElementById("main")?.focus();
+        }}
+      >
+        본문으로 건너뛰기
+      </a>
       <header className="bar">
         <div className="bar-in">
-          <a className="brand" href="/">
+          <a className="brand" href="#scan" onClick={() => show("scan")}>
             <span className="mark" aria-hidden="true" />
             IT News Hub
           </a>
           <nav aria-label="탭">
             {tabs.map(([id, label]) => (
-              <button key={id} className={tab === id ? "on" : ""} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
+              <a key={id} href={`#${id}`} className={tab === id ? "on" : ""} aria-current={tab === id ? "page" : undefined}>
                 {label}
-              </button>
+              </a>
             ))}
           </nav>
           <div className="who">
@@ -475,7 +575,7 @@ export function App() {
                 <>
                   {meta?.avatar_url && <img src={meta.avatar_url} alt="" width={28} height={28} />}
                   <span className="mut name">{meta?.user_name ?? sess.user.email ?? "로그인됨"}</span>
-                  <button className="btn ghost sm" onClick={() => supabase!.auth.signOut()}>
+                  <button className="btn ghost sm" onClick={logout}>
                     로그아웃
                   </button>
                 </>
@@ -490,10 +590,27 @@ export function App() {
           </div>
         </div>
       </header>
-      <main className="page">
-        {tab === "scan" && <ScanTab />}
-        {tab === "feed" && <FeedTab />}
-        {tab === "projects" && sess && <ProjectsTab key={sess.user.id} />}
+      <main className="page" id="main" tabIndex={-1}>
+        <div hidden={tab !== "scan"}>
+          <Boundary area="점검">
+            <ScanTab />
+          </Boundary>
+        </div>
+        {seen.has("feed") && (
+          <div hidden={tab !== "feed"}>
+            <Boundary area="피드">
+              <FeedTab />
+            </Boundary>
+          </div>
+        )}
+        {tab === "projects" && !sess && <LoginGate onLogin={login} ready={!!supabase} />}
+        {seen.has("projects") && sess && (
+          <div hidden={tab !== "projects"}>
+            <Boundary area="내 프로젝트">
+              <ProjectsTab key={sess.user.id} />
+            </Boundary>
+          </div>
+        )}
       </main>
       <footer className="foot">출처: OSV, npm, GitHub Advisory, KISA, CISA KEV, Hacker News, GeekNews, OpenAI, Anthropic</footer>
     </>

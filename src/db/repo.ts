@@ -101,6 +101,8 @@ export interface Repo {
   getProject(id: string): Promise<Project | null>;
   /** 프로젝트와 의존성·점검 결과·해당 표시·보고 기록을 함께 지운다 */
   deleteProject(id: string): Promise<void>;
+  /** 이름·알림 메일 바꾸기 (주지 않은 값은 그대로). 없는 프로젝트면 null */
+  updateProject(id: string, patch: { name?: string; notifyEmail?: string | null }): Promise<Project | null>;
   replaceDependencies(projectId: string, deps: PackageRef[]): Promise<void>;
   getDependencies(projectId: string): Promise<PackageRef[]>;
   /** 패키지 이름으로 해당 패키지를 쓰는 회원 프로젝트 찾기 */
@@ -130,4 +132,6 @@ export interface Repo {
   /** 아직 보내지 못했고 시도 횟수가 maxAttempts 미만인 기록 */
   listUnsentReports(maxAttempts: number): Promise<ReportRecord[]>;
   markReport(id: number, state: ReportState, error: string | null, at: string): Promise<void>;
+  /** 프로젝트의 보고 기록 (최근 것부터) */
+  listReports(projectId: string, limit: number): Promise<ReportRecord[]>;
 }

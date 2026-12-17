@@ -334,6 +334,49 @@ export function createApp(deps: AppDeps) {
     return c.body(null, 204) as never;
   });
 
+  // 이름 바꾸기, 메일 알림 켜기·끄기
+  app.openapi(R.updateProjectRoute, async (c) => {
+    const r = await ownProject(c);
+    if (r.err) return r.err as never;
+    const body = c.req.valid("json");
+    const patch: { name?: string; notifyEmail?: string | null } = {};
+    if (body.name !== undefined) {
+      const name = body.name.trim();
+      if (!name || name.length > 100) return send(c, { error: "프로젝트 이름(1~100자)이 필요합니다" }, 400);
+      patch.name = name;
+    }
+    if (body.notify !== undefined) {
+      const email = requireUser(c)!.email;
+      if (body.notify && !email) return send(c, { error: "GitHub 계정에서 메일 주소를 찾지 못해 알림을 켤 수 없습니다" }, 400);
+      patch.notifyEmail = body.notify ? email : null;
+    }
+    if (!Object.keys(patch).length) return send(c, { error: "바꿀 값이 없습니다" }, 400);
+    const project = await deps.repo.updateProject(r.project!.id, patch);
+    if (!project) return send(c, { error: "프로젝트를 찾을 수 없습니다" }, 404);
+    return send(c, { project });
+  });
+
+  // 메일 보고 기록 (알림을 끈 동안 생긴 기록은 보내지 않으므로 off 로 보여 준다)
+  app.openapi(R.listReportsRoute, async (c) => {
+    const r = await ownProject(c);
+    if (r.err) return r.err as never;
+    const rows = await deps.repo.listReports(r.project!.id, 50);
+    return send(c, {
+      mailConfigured: !!deps.mailAdapter && !!deps.reportPolicy,
+      reports: rows.map((x) => ({
+        id: x.id,
+        packageName: x.packageName,
+        version: x.payload.version,
+        vulnIds: x.payload.vulnIds,
+        recommended: x.payload.recommended,
+        state: x.toEmail ? x.state : ("off" as const),
+        attempts: x.attempts,
+        createdAt: x.createdAt,
+        sentAt: x.sentAt,
+      })),
+    });
+  });
+
   // 회원 프로젝트에서 "확인 실패" 패키지만 다시 점검
   app.openapi(R.recheckRoute, async (c) => {
     const r = await ownProject(c);

@@ -10,10 +10,12 @@ import {
   ProjectIdParamSchema,
   ProjectSaveResponseSchema,
   ProjectSchema,
+  ReportListResponseSchema,
   ScanBodySchema,
   ScanLockfileResponseSchema,
   ScanResponseSchema,
   SourcesResponseSchema,
+  UpdateProjectBodySchema,
 } from "./schemas";
 
 // RSSHub lib/api 와 같은 방식: 라우트마다 createRoute({method, path, tags, request, responses}) 로 정의한다.
@@ -140,6 +142,31 @@ export const deleteProjectRoute = createRoute({
   description: "프로젝트와 의존성·점검 결과·해당 표시·보고 기록 삭제",
   request: { params: ProjectIdParamSchema },
   responses: { 204: { description: "삭제됨" }, 400: err("id 형식 오류 (uuid)"), 401: err("로그인 필요"), 404: err("없거나 남의 프로젝트") },
+});
+
+export const updateProjectRoute = createRoute({
+  method: "patch",
+  path: "/api/projects/{id}",
+  tags: ["Projects"],
+  security: bearer,
+  description: "프로젝트 이름 바꾸기, 메일 알림 켜기·끄기 (켜면 GitHub 계정 메일로 보낸다)",
+  request: { params: ProjectIdParamSchema, body: { content: { "application/json": { schema: UpdateProjectBodySchema } }, required: true } },
+  responses: {
+    200: json(z.object({ project: ProjectSchema }), "바뀐 프로젝트"),
+    400: err("이름 오류, 바꿀 값 없음, 계정에 메일이 없음"),
+    401: err("로그인 필요"),
+    404: err("없거나 남의 프로젝트"),
+  },
+});
+
+export const listReportsRoute = createRoute({
+  method: "get",
+  path: "/api/projects/{id}/reports",
+  tags: ["Projects"],
+  security: bearer,
+  description: "프로젝트의 메일 보고 기록 (최근 50건)",
+  request: { params: ProjectIdParamSchema },
+  responses: { 200: json(ReportListResponseSchema, "보고 기록"), 400: err("id 형식 오류 (uuid)"), 401: err("로그인 필요"), 404: err("없거나 남의 프로젝트") },
 });
 
 export const recheckRoute = createRoute({

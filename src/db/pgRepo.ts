@@ -189,6 +189,17 @@ export class PgRepo implements Repo {
     // dependencies, check_results, advisory_matches, report_log 는 on delete cascade
     await this.sql`delete from projects where id = ${id}`;
   }
+  async updateProject(id: string, patch: { name?: string; notifyEmail?: string | null }) {
+    const setName = patch.name !== undefined;
+    const setMail = patch.notifyEmail !== undefined;
+    const rows = await this.sql`
+      update projects set
+        name = case when ${setName} then ${patch.name ?? null} else name end,
+        notify_email = case when ${setMail} then ${patch.notifyEmail ?? null} else notify_email end,
+        updated_at = now()
+      where id = ${id} returning *`;
+    return rows[0] ? this.mapProject(rows[0]) : null;
+  }
   async replaceDependencies(projectId: string, deps: PackageRef[]) {
     await this.sql.begin(async (tx) => {
       await tx`delete from dependencies where project_id = ${projectId}`;
@@ -321,5 +332,9 @@ export class PgRepo implements Repo {
   async markReport(id: number, state: ReportState, error: string | null, at: string) {
     await this.sql`update report_log set state = ${state}, last_error = ${error}, attempts = attempts + 1,
       sent_at = case when ${state} = 'sent' then ${at}::timestamptz else sent_at end where id = ${id}`;
+  }
+  async listReports(projectId: string, limit: number) {
+    const rows = await this.sql`select * from report_log where project_id = ${projectId} order by id desc limit ${limit}`;
+    return rows.map((r) => this.mapReport(r));
   }
 }

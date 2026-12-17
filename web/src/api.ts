@@ -1,7 +1,7 @@
 import { createClient, type Session } from "@supabase/supabase-js";
-import { parsePkgList } from "./lib";
-import type { FeedItem, PackageResult, Pkg, ProjectSaveResponse, ProjectSummary, SourceInfo } from "./types";
-export type { FeedItem, PackageResult, Pkg, SourceInfo, Vuln } from "./types";
+import { friendlyError, parsePkgList } from "./lib";
+import type { FeedItem, PackageResult, Pkg, ProjectSaveResponse, ProjectSummary, ReportList, SourceInfo } from "./types";
+export type { FeedItem, PackageResult, Pkg, ReportList, SourceInfo, Vuln } from "./types";
 
 const API = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
 const SB_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -18,14 +18,27 @@ export class ApiError extends Error {
 let session: Session | null = null;
 export const setSession = (s: Session | null) => (session = s);
 
+/** 쉬던 서버가 깨어나는 시간(최대 1분 남짓)을 넉넉히 기다린다 */
+const TIMEOUT_MS = 90_000;
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body) headers.set("content-type", "application/json");
   if (session?.access_token) headers.set("authorization", `Bearer ${session.access_token}`);
-  const r = await fetch(`${API}${path}`, { ...init, headers });
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  let r: Response;
+  try {
+    r = await fetch(`${API}${path}`, { ...init, headers, signal: ctl.signal });
+  } catch (e) {
+    const timeout = (e as Error).name === "AbortError";
+    throw new ApiError(0, friendlyError(timeout ? "timeout" : "network"), timeout ? "timeout" : "network");
+  } finally {
+    clearTimeout(timer);
+  }
   if (r.status === 204) return undefined as T;
   const body = (await r.json().catch(() => ({}))) as { error?: string; code?: string };
-  if (!r.ok) throw new ApiError(r.status, body.error ?? `요청 실패 (${r.status})`, body.code);
+  if (!r.ok) throw new ApiError(r.status, friendlyError("http", r.status, body.error), body.code);
   return body as T;
 }
 
@@ -45,7 +58,7 @@ export const api = {
   sources: () => call<{ sources: SourceInfo[] }>("/api/sources"),
   projects: () => call<{ projects: ProjectSummary[] }>("/api/projects"),
   project: (id: string) =>
-    call<{ project: { id: string; name: string }; checks: { packageName: string; installedVersion: string; status: string; result: PackageResult }[] }>(
+    call<{ project: ProjectSummary; checks: { packageName: string; installedVersion: string; status: string; result: PackageResult }[] }>(
       `/api/projects/${id}`,
     ),
   createProject: (name: string, content: string) =>
@@ -54,6 +67,9 @@ export const api = {
     call<ProjectSaveResponse>(`/api/projects/${id}/lockfile`, { method: "PUT", body: JSON.stringify({ content }) }),
   recheck: (id: string) => call<ProjectSaveResponse>(`/api/projects/${id}/recheck`, { method: "POST" }),
   deleteProject: (id: string) => call<void>(`/api/projects/${id}`, { method: "DELETE" }),
+  updateProject: (id: string, patch: { name?: string; notify?: boolean }) =>
+    call<{ project: ProjectSummary }>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  reports: (id: string) => call<ReportList>(`/api/projects/${id}/reports`),
 };
 
 // 비회원 의존성 목록은 브라우저에만 저장한다

@@ -48,3 +48,24 @@ export function stateOf(r: PackageResult): StateKey {
   return "ok";
 }
 export const STATE_LABEL: Record<StateKey, string> = { kev: "실제 공격 중", vuln: "취약", dep: "deprecated", fail: "확인 실패", ok: "문제 없음" };
+
+export const TABS = ["scan", "feed", "projects"] as const;
+export type Tab = (typeof TABS)[number];
+/** 주소의 #scan·#feed·#projects 를 탭으로. 그 밖(로그인 토큰 등)은 점검 탭 */
+export const tabFromHash = (hash: string): Tab => {
+  const h = hash.replace(/^#/, "");
+  return (TABS as readonly string[]).includes(h) ? (h as Tab) : "scan";
+};
+
+export type FailKind = "network" | "timeout" | "http";
+/** 사용자에게 보여 줄 오류 문장. 서버가 준 한국어 문장이 있으면 그대로 쓴다 */
+export function friendlyError(kind: FailKind, status = 0, serverMsg?: string): string {
+  if (kind === "network") return "서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 잠시 뒤 다시 시도하세요.";
+  if (kind === "timeout") return "서버 응답이 너무 늦습니다. 잠시 뒤 다시 시도하세요.";
+  if (status === 401) return "로그인이 만료됐습니다. 다시 로그인하세요.";
+  if (status === 502 || status === 503 || status === 504)
+    return "서버가 잠시 응답하지 않습니다. 쉬던 서버가 깨어나는 중일 수 있으니 1분쯤 뒤 다시 시도하세요.";
+  if (serverMsg) return serverMsg;
+  if (status === 429) return "요청이 많아 잠시 막혔습니다. 1분쯤 뒤 다시 시도하세요.";
+  return `요청을 처리하지 못했습니다 (${status}).`;
+}

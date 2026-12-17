@@ -34,7 +34,7 @@ describe("비회원 데이터는 서버에 저장되지 않는다 (T-21)", () =>
     const r1 = await app.fetch(post("/api/scan/lockfile", { content: lock({ a: "1.0.0", b: "2.0.0" }) }));
     expect(r1.status).toBe(200);
     const j1 = (await r1.json()) as any;
-    expect(j1.packages).toEqual([{ name: "a", version: "1.0.0" }, { name: "b", version: "2.0.0" }]);
+    expect(j1.packages.map((p: any) => ({ name: p.name, version: p.version }))).toEqual([{ name: "a", version: "1.0.0" }, { name: "b", version: "2.0.0" }]);
     expect(j1.results[0].name).toBe("a");
     expect(j1.results[0].recommended).toBe("1.0.1");
     const r2 = await app.fetch(post("/api/scan", { packages: j1.packages }));

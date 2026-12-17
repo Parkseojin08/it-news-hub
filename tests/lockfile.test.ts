@@ -21,7 +21,7 @@ describe("lock 파일 형식 검증 (T-14, T-15)", () => {
     );
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.packages).toEqual([
+    expect(r.packages.map((p: any) => ({ name: p.name, version: p.version }))).toEqual([
       { name: "@types/node", version: "20.1.0" },
       { name: "lodash", version: "3.10.1" },
       { name: "lodash", version: "4.17.15" },

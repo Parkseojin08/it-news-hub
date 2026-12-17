@@ -11,8 +11,26 @@ export const ErrorSchema = z
   })
   .openapi("Error");
 
+export const PlacementSchema = z
+  .object({
+    direct: z
+      .array(z.object({ workspace: z.string().max(300), kind: z.enum(["prod", "dev", "optional", "peer"]) }))
+      .max(200)
+      .openapi({ description: "루트(\"\")나 워크스페이스가 직접 선언한 자리" }),
+    parents: z.array(z.string().max(214)).max(5).openapi({ description: "이 설치본을 쓰는 상위 패키지 (최대 5개)" }),
+    ranges: z.array(z.string().max(300)).max(50).openapi({ description: "상위 패키지들이 선언한 범위" }),
+    roots: z.array(z.string().max(214)).max(20).openapi({ description: "이 설치본에 닿는 직접 의존성 이름" }),
+    devOnly: z.boolean(),
+    alias: z.string().max(214).nullable(),
+  })
+  .openapi("Placement");
+
 export const PackageRefSchema = z
-  .object({ name: z.string().openapi({ example: "lodash" }), version: z.string().openapi({ example: "4.17.15" }) })
+  .object({
+    name: z.string().openapi({ example: "lodash" }),
+    version: z.string().openapi({ example: "4.17.15" }),
+    via: PlacementSchema.optional().openapi({ description: "lock 파일에서 읽은 위치 (lockfileVersion 2 이상). 재점검 때 돌려보내면 고치는 명령어를 계속 만들 수 있다" }),
+  })
   .openapi("PackageRef");
 
 export const VulnSchema = z
@@ -46,6 +64,8 @@ export const PackageResultSchema = z
     recommendedKind: z.enum(["fix_same_major", "fix_major_change", "same_major_latest", "no_fix"]).nullable(),
     majorChange: z.boolean(),
     noFixVulnIds: z.array(z.string()),
+    via: PlacementSchema.nullable().optional().openapi({ description: "lock 위치. 모르면 null (lockfileVersion 1, 예전 저장 결과)" }),
+    fitsParents: z.boolean().nullable().optional().openapi({ description: "권장 버전이 상위 패키지 범위에 모두 듦 (npm update 로 충분)" }),
   })
   .openapi("PackageResult");
 

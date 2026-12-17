@@ -51,7 +51,7 @@ describe("lock 파일: 워크스페이스·비레지스트리 제외", () => {
         },
       }),
     );
-    expect(r.ok && r.packages).toEqual([{ name: "ok", version: "3.0.0" }]);
+    expect(r.ok && r.packages.map((p: any) => ({ name: p.name, version: p.version }))).toEqual([{ name: "ok", version: "3.0.0" }]);
     expect(r.ok && r.skipped.map((s) => s.name).sort()).toEqual(["gitdep", "local"]);
   });
 });

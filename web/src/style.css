@@ -117,6 +117,31 @@ input[type="search"]:focus, input:not([type]):focus { border-color: var(--ink); 
 .alert.warn { border-left-color: var(--yel); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
 
 /* 결과 표 */
+/* 고치는 명령어 */
+.fix { margin: 0 0 32px; }
+.fix-h { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: flex-end; justify-content: space-between; margin-bottom: 14px; }
+.fix-h h2 { margin: 0; font-size: 22px; letter-spacing: -0.01em; }
+.fix-h p { margin: 6px 0 0; font-size: 14px; max-width: 70ch; }
+.fix-h .row { margin-top: 0; }
+.fix-g { border: 1.5px solid var(--line); border-left: 4px solid var(--ink); padding: 14px 16px; margin-top: 12px; background: var(--bg); }
+.fix-g.risk-check { border-left-color: var(--mut); }
+.fix-g.manual { border-left-color: var(--line); }
+.fix-g header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.fix-g h3 { margin: 0; font-size: 16px; flex: 1 1 auto; }
+.fix-g > p { margin: 6px 0 10px; font-size: 14px; }
+.tag { font-size: 12px; font-weight: 700; padding: 2px 8px; border: 1.5px solid var(--ink); white-space: nowrap; }
+.tag.t-safe { background: var(--ink); color: var(--bg); }
+.tag.t-check { background: transparent; color: var(--ink); }
+.tag.t-manual { border-color: var(--mut); color: var(--mut); }
+.cmd { margin: 0; padding: 12px 14px; background: light-dark(#111110, #0d0d0c); color: #f0f0ec; font: 14px/1.6 var(--mono); overflow-x: auto; white-space: pre; }
+.cmd:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.cmd code { font-size: inherit; overflow-wrap: normal; }
+.fix-g details { margin-top: 10px; font-size: 14px; }
+.fix-g summary { cursor: pointer; min-height: 32px; display: inline-flex; align-items: center; }
+.fix-items { list-style: none; margin: 6px 0 0; padding: 0; font-size: 14px; }
+.fix-items li { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.fix-items li:first-child { border-top: 0; }
+.kev-dot { display: inline-block; width: 10px; height: 10px; background: var(--yel); outline: 1.5px solid var(--on-yel); margin-right: 8px; vertical-align: 0; }
 .tools { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; margin-bottom: 12px; }
 .tools input[type="search"] { flex: 1 1 260px; max-width: 420px; }
 .check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }

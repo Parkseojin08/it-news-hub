@@ -1,7 +1,18 @@
 // API 응답 타입 (서버 src/api/schemas.ts 와 같은 모양)
+export interface Placement {
+  direct: { workspace: string; kind: "prod" | "dev" | "optional" | "peer" }[];
+  parents: string[];
+  ranges: string[];
+  /** 이 설치본에 닿는 직접 의존성 이름 */
+  roots: string[];
+  devOnly: boolean;
+  alias: string | null;
+}
 export interface Pkg {
   name: string;
   version: string;
+  /** lock 파일에서 읽은 위치. 재점검 때 서버에 돌려보낸다 */
+  via?: Placement;
 }
 export interface Vuln {
   id: string;
@@ -29,6 +40,10 @@ export interface PackageResult {
   recommendedKind: "fix_same_major" | "fix_major_change" | "same_major_latest" | "no_fix" | null;
   majorChange: boolean;
   noFixVulnIds: string[];
+  /** lock 위치. 없으면 고치는 명령어를 만들 수 없다 (lockfileVersion 1, 이 기능 전에 저장한 결과) */
+  via?: Placement | null;
+  /** 권장 버전이 상위 패키지 범위에 모두 듦 (npm update 로 충분) */
+  fitsParents?: boolean | null;
 }
 export interface FeedItem {
   id: number;

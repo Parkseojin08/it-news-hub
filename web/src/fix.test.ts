@@ -1,0 +1,141 @@
+import { describe, expect, test } from "bun:test";
+import { buildFixPlan, isBreaking, joinLines } from "./fix";
+import type { PackageResult, Placement } from "./types";
+
+const place = (p: Partial<Placement> = {}): Placement => ({ direct: [], parents: [], ranges: [], roots: [], devOnly: false, alias: null, ...p });
+
+function r(name: string, version: string, extra: Partial<PackageResult> = {}): PackageResult {
+  return {
+    name,
+    version,
+    state: "vulnerable",
+    failureReasons: [],
+    vulns: [{ id: "GHSA-1", aliases: [], summary: "", details: "", score: 7, scoreSource: "cvss_v3", severityLabel: null, fixedVersions: [], activelyExploited: false, url: "" }],
+    activelyExploited: false,
+    maxScore: 7,
+    deprecated: null,
+    latest: null,
+    recommended: null,
+    recommendedKind: "fix_same_major",
+    majorChange: false,
+    noFixVulnIds: [],
+    via: place(),
+    fitsParents: null,
+    ...extra,
+  };
+}
+
+const root = (kind: "prod" | "dev" = "prod") => place({ direct: [{ workspace: "", kind }] });
+
+describe("고치는 명령어", () => {
+  test("직접 의존성은 운영·개발을 나눠 한 줄씩, 이름순", () => {
+    const plan = buildFixPlan(
+      [
+        r("lodash", "4.17.15", { recommended: "4.17.21", via: root() }),
+        r("axios", "1.6.0", { recommended: "1.6.8", via: root() }),
+        r("vite", "5.0.0", { recommended: "5.0.13", via: root("dev") }),
+      ],
+      { kevOnly: false },
+    );
+    expect(plan.groups.map((g) => g.id)).toEqual(["direct"]);
+    expect(plan.groups[0]!.lines).toEqual(['npm install "axios@^1.6.8" "lodash@^4.17.21"', 'npm install -D "vite@^5.0.13"']);
+    expect(plan.fixable).toBe(3);
+  });
+
+  test("범위 안 간접 의존성은 npm update, 범위 밖은 overrides 다음 npm install", () => {
+    const plan = buildFixPlan(
+      [
+        r("ms", "2.0.0", { recommended: "2.0.1", fitsParents: true, via: place({ parents: ["debug"], ranges: ["^2.0.0"] }) }),
+        r("qs", "6.7.0", { recommended: "6.7.3", fitsParents: false, via: place({ parents: ["express"], ranges: ["6.7.0"] }) }),
+        r("@babel/traverse", "7.20.0", { recommended: "7.23.2", fitsParents: false, via: place({ parents: ["x"], ranges: ["~7.20.0"] }) }),
+      ],
+      { kevOnly: false },
+    );
+    expect(plan.groups.map((g) => [g.id, g.risk])).toEqual([["update", "safe"], ["override", "check"]]);
+    expect(plan.groups[0]!.lines).toEqual(["npm update ms"]);
+    expect(plan.groups[1]!.lines).toEqual([
+      'npm pkg set "overrides[@babel/traverse@7.20.0]=^7.23.2"',
+      'npm pkg set "overrides[qs@6.7.0]=^6.7.3"',
+      "npm install",
+    ]);
+  });
+
+  test("메이저가 바뀌면 따로, 워크스페이스는 -w", () => {
+    const plan = buildFixPlan(
+      [
+        r("next", "13.5.0", { recommended: "14.2.10", majorChange: true, recommendedKind: "fix_major_change", via: root() }),
+        r("axios", "1.6.0", { recommended: "1.6.8", via: place({ direct: [{ workspace: "packages/web", kind: "prod" }] }) }),
+      ],
+      { kevOnly: false },
+    );
+    expect(plan.groups.map((g) => g.id)).toEqual(["direct", "major"]);
+    expect(joinLines(plan.groups)).toBe('npm install "axios@^1.6.8" -w packages/web\nnpm install "next@^14.2.10"');
+  });
+
+  test("실제 공격 중만 고르기", () => {
+    const plan = buildFixPlan(
+      [r("a", "1.0.0", { recommended: "1.0.1", via: root(), activelyExploited: true }), r("b", "1.0.0", { recommended: "1.0.1", via: root() })],
+      { kevOnly: true },
+    );
+    expect(joinLines(plan.groups)).toBe('npm install "a@^1.0.1"');
+  });
+
+  test("고친 버전 없음·별칭·위치 모름은 명령어에서 빠진다", () => {
+    const plan = buildFixPlan(
+      [
+        r("nofix", "1.0.0", { recommendedKind: "no_fix", via: root() }),
+        r("strip-ansi", "6.0.0", { recommended: "6.0.1", via: place({ direct: [{ workspace: "", kind: "prod" }], alias: "str" }) }),
+        r("old", "1.0.0", { recommended: "1.0.1", via: null }),
+      ],
+      { kevOnly: false },
+    );
+    expect(plan.groups).toEqual([]);
+    expect(plan.manual.map((m) => m.name)).toEqual(["nofix", "strip-ansi"]);
+    expect(plan.noPlacement).toBe(1);
+  });
+
+  test("셸에 끼어들 수 있는 이름·버전·경로는 명령어에 넣지 않는다", () => {
+    const plan = buildFixPlan(
+      [
+        r("evil;rm -rf ~", "1.0.0", { recommended: "1.0.1", via: root() }),
+        r("ok", "1.0.0", { recommended: "1.0.1$(whoami)", via: root() }),
+        r("ws", "1.0.0", { recommended: "1.0.1", via: place({ direct: [{ workspace: "../x; ls", kind: "prod" }] }) }),
+        r("x", "1.0.0 && ls", { recommended: "1.0.1", via: root() }),
+      ],
+      { kevOnly: false },
+    );
+    expect(plan.groups).toEqual([]);
+    expect(plan.manual).toHaveLength(4);
+  });
+
+  test("올리는 직접 의존성 아래 간접 의존성은 overrides 대신 다시 확인 목록으로", () => {
+    const plan = buildFixPlan(
+      [
+        r("express", "4.17.1", { recommended: "4.20.0", via: place({ direct: [{ workspace: "", kind: "prod" }], roots: ["express"] }) }),
+        r("qs", "6.7.0", { recommended: "6.7.3", fitsParents: false, via: place({ parents: ["body-parser", "express"], ranges: ["6.7.0"], roots: ["express"] }) }),
+        r("ms", "2.0.0", { recommended: "2.0.1", fitsParents: true, via: place({ parents: ["debug"], ranges: ["^2.0.0"], roots: ["express"] }) }),
+      ],
+      { kevOnly: false },
+    );
+    expect(joinLines(plan.groups)).toBe('npm install "express@^4.20.0"\nnpm update ms');
+    expect(plan.waiting).toEqual([{ name: "qs", version: "6.7.0", kev: false, via: ["express"] }]);
+  });
+
+  test("0.x 는 두 번째 숫자가 바뀌면 호환이 깨질 수 있는 쪽으로", () => {
+    expect(isBreaking("0.21.0", "0.33.0", false)).toBe(true);
+    expect(isBreaking("0.21.0", "0.21.4", false)).toBe(false);
+    expect(isBreaking("0.0.3", "0.0.4", false)).toBe(true);
+    expect(isBreaking("1.2.0", "1.9.0", false)).toBe(false);
+    const plan = buildFixPlan([r("axios", "0.21.0", { recommended: "0.33.0", via: place({ direct: [{ workspace: "", kind: "prod" }] }) })], { kevOnly: false });
+    expect(plan.groups.map((g) => g.id)).toEqual(["major"]);
+  });
+
+  test("칸이 빠진 예전 위치 정보도 깨지지 않는다", () => {
+    const old = { direct: [{ workspace: "", kind: "prod" }] } as unknown as Placement;
+    expect(joinLines(buildFixPlan([r("a", "1.0.0", { recommended: "1.0.1", via: old })], { kevOnly: false }).groups)).toBe('npm install "a@^1.0.1"');
+  });
+
+  test("취약점 없는 패키지는 대상이 아니다", () => {
+    expect(buildFixPlan([r("a", "1.0.0", { vulns: [], recommended: "1.0.1", via: root() })], { kevOnly: false }).fixable).toBe(0);
+  });
+});

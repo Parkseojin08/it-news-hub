@@ -1,4 +1,5 @@
 import type { StoredCheckResult } from "./db/repo";
+import { fitsRanges } from "./placement";
 import type { PackageResult, ResultStatus } from "./types";
 
 /**
@@ -47,8 +48,11 @@ export function applyResults(
   const currentKeys = opts.currentKeys ?? new Set(results.map((r) => `${r.name}@${r.version}`));
   const rows: StoredCheckResult[] = [];
   const transitions: Transition[] = [];
-  for (const r of results) {
-    if (r.state === "skipped") continue;
+  for (const fresh of results) {
+    if (fresh.state === "skipped") continue;
+    // 목록만으로 다시 점검한 결과(권고 대조 등)에는 lock 위치가 없다. 같은 설치본의 이전 결과에서 이어받는다
+    const old = fresh.via ? null : prev.find((p) => p.packageName === fresh.name && p.installedVersion === fresh.version)?.result.via;
+    const r: PackageResult = old ? { ...fresh, via: old, fitsParents: fitsRanges(fresh.recommended, old.ranges) } : fresh;
     const before = priorStatus(prev, r.name, r.version, currentKeys);
     let status: ResultStatus = before.status;
     let required = before.required;

@@ -33,7 +33,9 @@ export function parsePkgList(v: unknown): Pkg[] | null {
   const out: Pkg[] = [];
   for (const p of v) {
     if (!p || typeof p !== "object" || typeof (p as Pkg).name !== "string" || typeof (p as Pkg).version !== "string") return null;
-    out.push({ name: (p as Pkg).name, version: (p as Pkg).version });
+    const via = (p as Pkg).via;
+    // 위치 정보는 서버가 다시 검증한다. 모양이 객체일 때만 함께 보낸다
+    out.push(via && typeof via === "object" ? { name: (p as Pkg).name, version: (p as Pkg).version, via } : { name: (p as Pkg).name, version: (p as Pkg).version });
   }
   return out;
 }

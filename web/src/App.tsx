@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, localDeps, setSession, supabase, type FeedItem, type PackageResult, type Pkg, type SourceInfo } from "./api";
 import type { ProjectSummary } from "./types";
 import { DropZone, FileButton } from "./FilePick";
+import { FixCommands } from "./FixCommands";
 import { fmt, fmtShort, safeHref, sortLikeServer, tabFromHash, type Tab } from "./lib";
 import { useReveal } from "./motion";
 import { Notify } from "./Notify";
@@ -74,7 +75,8 @@ function ScanTab() {
     setBusy(true);
     setError(null);
     try {
-      const r = await api.scan(failed.map(({ name, version }) => ({ name, version })));
+      // 위치 정보(via)도 함께 보내야 다시 점검한 패키지의 명령어가 남는다
+      const r = await api.scan(failed.map(({ name, version, via }) => (via ? { name, version, via } : { name, version })));
       const fixed = new Map(r.results.map((x) => [`${x.name}@${x.version}`, x]));
       setResults(sortLikeServer(results!.map((x) => fixed.get(`${x.name}@${x.version}`) ?? x)));
     } catch (e) {
@@ -127,6 +129,7 @@ function ScanTab() {
               </button>
             </div>
           )}
+          <FixCommands results={results} />
           <ScanTable results={results} />
         </>
       )}
@@ -452,6 +455,7 @@ function ProjectsTab() {
                 </div>
               </div>
               <Summary results={open.checks.map((c) => c.result)} />
+              <FixCommands results={open.checks.map((c) => c.result)} />
               <Notify
                 key={open.project.id}
                 projectId={open.project.id}

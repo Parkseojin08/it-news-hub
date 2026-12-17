@@ -1,5 +1,6 @@
 import semver from "semver";
-import type { PackageRef } from "./types";
+import { buildPlacements, mergePlacement } from "./placement";
+import type { PackageRef, Placement } from "./types";
 
 export type LockParseResult =
   | { ok: true; lockfileVersion: number; packages: PackageRef[]; skipped: PackageRef[] }
@@ -52,16 +53,20 @@ export function parseLockfile(text: string): LockParseResult {
 
   const found = new Map<string, PackageRef>();
   const skipped = new Map<string, PackageRef>();
-  const add = (name: string | null, version: unknown) => {
+  const add = (name: string | null, version: unknown, via?: Placement) => {
     if (!name) return;
     const v = typeof version === "string" ? version : "";
     const key = `${name}@${v}`;
-    if (isExactRegistryVersion(version)) found.set(key, { name, version });
-    else if (v) skipped.set(key, { name, version: v });
+    if (isExactRegistryVersion(version)) {
+      const prev = found.get(key);
+      const merged = via && prev?.via ? mergePlacement(prev.via, via) : (via ?? prev?.via);
+      found.set(key, merged ? { name, version, via: merged } : { name, version });
+    } else if (v) skipped.set(key, { name, version: v });
   };
 
   const packages = obj.packages;
   if (lv >= 2 && packages && typeof packages === "object") {
+    const placements = buildPlacements(packages as Record<string, any>);
     for (const [path, entry] of Object.entries(packages as Record<string, any>)) {
       if (path === "" || !entry || typeof entry !== "object") continue; // 루트 프로젝트
       if (entry.link === true) continue; // 워크스페이스 링크
@@ -73,7 +78,7 @@ export function parseLockfile(text: string): LockParseResult {
         if (name) skipped.set(`${name}@${entry.resolved}`, { name, version: entry.resolved });
         continue;
       }
-      add(name, entry.version);
+      add(name, entry.version, placements.get(path) ?? { direct: [], parents: [], ranges: [], roots: [], devOnly: entry.dev === true, alias: null });
     }
   } else if (obj.dependencies && typeof obj.dependencies === "object") {
     // lockfileVersion 1: 중첩된 dependencies
@@ -118,7 +123,8 @@ export function validatePackageList(input: unknown): PackageRef[] | null {
   for (const p of input) {
     if (!p || typeof p.name !== "string" || !isExactRegistryVersion(p.version)) return null;
     if (p.name.length > 214) return null;
-    out.push({ name: p.name, version: p.version });
+    // via 모양은 라우트의 zod 스키마가 이미 확인했다
+    out.push(p.via && typeof p.via === "object" ? { name: p.name, version: p.version, via: p.via as Placement } : { name: p.name, version: p.version });
   }
   return out;
 }

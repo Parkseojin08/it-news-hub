@@ -2,9 +2,29 @@
 
 export type ItemType = "advisory" | "news";
 
+/**
+ * lock 파일에서 읽은 이 설치본의 위치. 고치는 명령어(직접 설치 / npm update / overrides)를 고르는 데 쓴다.
+ * lockfileVersion 2 이상에서만 만든다.
+ */
+export interface Placement {
+  /** 루트나 워크스페이스가 직접 선언한 의존성이면 그 자리 (workspace "" = 루트) */
+  direct: { workspace: string; kind: "prod" | "dev" | "optional" | "peer" }[];
+  /** 이 설치본을 쓰는 상위 패키지 이름 (화면 표시용, 최대 5개) */
+  parents: string[];
+  /** 상위 패키지들이 선언한 버전 범위 (중복 제거, 최대 50개) */
+  ranges: string[];
+  /** 이 설치본에 닿는 직접 의존성 이름 (자기가 직접 의존성이면 자기 포함, 최대 20개). 직접 의존성을 올리면 함께 바뀔 수 있다 */
+  roots: string[];
+  /** 개발용 의존성에서만 쓰임 (lock 의 dev: true) */
+  devOnly: boolean;
+  /** 별칭 설치("x": "npm:y@1")면 폴더 이름. 명령어를 만들지 않는다 */
+  alias: string | null;
+}
+
 export interface PackageRef {
   name: string;
   version: string;
+  via?: Placement;
 }
 
 export interface AdvisoryRange {
@@ -79,6 +99,10 @@ export interface PackageResult {
   majorChange: boolean;
   /** 수정 버전이 없는 취약점 ID */
   noFixVulnIds: string[];
+  /** lock 파일에서 읽은 위치. 모르면 null, 이 기능 전에 저장한 결과에는 없다 */
+  via?: Placement | null;
+  /** 권장 버전이 상위 패키지들의 선언 범위에 모두 드는지. 그러면 npm update 로 충분하다. 모르면 null */
+  fitsParents?: boolean | null;
 }
 
 export type ResultStatus = "none" | "change_required" | "resolved";

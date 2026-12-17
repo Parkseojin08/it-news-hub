@@ -120,7 +120,7 @@ export class MemoryRepo implements Repo {
   }
   async replaceDependencies(projectId: string, deps: PackageRef[]) {
     this.writes.push("replaceDependencies");
-    this.deps.set(projectId, [...deps]);
+    this.deps.set(projectId, deps.map((d) => ({ name: d.name, version: d.version }))); // PgRepo 처럼 이름·버전만
   }
   async getDependencies(projectId: string) {
     return this.deps.get(projectId) ?? [];
@@ -137,7 +137,7 @@ export class MemoryRepo implements Repo {
   }
   async saveProjectState(projectId: string, state: { deps?: PackageRef[]; rows: StoredCheckResult[]; keepKeys?: string[] }) {
     this.writes.push("saveProjectState");
-    if (state.deps) this.deps.set(projectId, [...state.deps]);
+    if (state.deps) this.deps.set(projectId, state.deps.map((d) => ({ name: d.name, version: d.version })));
     for (const r of state.rows) this.results.set(`${r.projectId}|${r.packageName}|${r.installedVersion}`, r);
     if (state.keepKeys) {
       const keep = new Set(state.keepKeys);

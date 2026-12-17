@@ -7,12 +7,12 @@
 | 저장소 | https://github.com/Parkseojin08/it-news-hub (공개) | main |
 | 백엔드 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | live. main 푸시 시 자동 배포 (Render GitHub 앱 연결). 대시보드에서 Auto-Deploy 를 "After CI Checks Pass" 로 두면 CI(`ci.yml`) 통과 커밋만 배포된다 |
 | API 문서 | https://it-news-hub-api.onrender.com/api/reference | 동작 |
-| 웹 | Vercel `it-news-hub` https://it-news-hub-pi.vercel.app | READY. Git 연동 없음 (파일을 직접 올려 배포). 웹을 고치면 다시 올려야 한다. 대시보드 Settings → Git 에서 저장소를 연결하면 자동 배포 |
-| DB | Supabase `it-news-hub` (ap-northeast-2) | 마이그레이션 0001·0002·0003 적용. API 가 `DATABASE_URL` 로 접속 |
+| 웹 | Vercel `it-news-hub` https://it-news-hub-pi.vercel.app | READY. 프로젝트 설정에 루트 디렉터리 `web` 저장(2026-12-17). Git 자동 배포는 연결되지 않아, 웹을 고치면 저장소 main 을 출처로 다시 배포한다(커넥터 또는 대시보드 Redeploy). 대시보드 Settings → Git 에서 저장소를 연결하면 자동 배포 |
+| DB | Supabase `it-news-hub` (ap-northeast-2) | 마이그레이션 0001~0004 적용. API 가 `DATABASE_URL` 로 접속 |
 | RSSHub | Render `it-news-hub-rsshub` (무료 Docker, 싱가포르) https://it-news-hub-rsshub.onrender.com | live. 공식 이미지를 다이제스트로 고정 (`rsshub/Dockerfile`) |
 | 예약 수집 ① | GitHub Actions `collect` (매시 7·37분 UTC) | 켜짐. 실제로는 늦거나 빠진다 (켠 뒤 21시간에 2회) |
 | 예약 수집 ② | Supabase pg_cron `it-news-hub-collect` (매시 17·47분 UTC) | 등록됨. Vault 에 `collect_token` 을 넣어야 호출한다 (아래) |
-| CI | GitHub Actions `ci` | 푸시·PR 마다 테스트·타입 검사·웹 빌드 |
+| CI | GitHub Actions `ci` | 푸시·PR 마다 서버 테스트·타입 검사, 웹 린트·테스트·빌드 |
 
 넣어 둔 값:
 

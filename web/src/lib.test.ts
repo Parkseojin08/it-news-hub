@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parsePkgList, safeHref, sortLikeServer } from "./lib";
+import { parsePkgList, safeHref, sortLikeServer, stateOf } from "./lib";
 import type { PackageResult } from "./types";
 
 const r = (name: string, version: string, over: Partial<PackageResult> = {}): PackageResult => ({
@@ -38,5 +38,15 @@ describe("parsePkgList", () => {
     expect(parsePkgList([{ name: "a" }])).toBeNull();
     expect(parsePkgList("x")).toBeNull();
     expect(parsePkgList(null)).toBeNull();
+  });
+});
+
+describe("stateOf", () => {
+  test("실제 공격 중 → 취약 → 확인 실패 → deprecated → 문제 없음 순으로 하나만 고른다", () => {
+    expect(stateOf(r("a", "1", { activelyExploited: true, vulns: [v] }))).toBe("kev");
+    expect(stateOf(r("a", "1", { vulns: [v], deprecated: "x" }))).toBe("vuln");
+    expect(stateOf(r("a", "1", { state: "failed", deprecated: "x" }))).toBe("fail");
+    expect(stateOf(r("a", "1", { deprecated: "x" }))).toBe("dep");
+    expect(stateOf(r("a", "1"))).toBe("ok");
   });
 });

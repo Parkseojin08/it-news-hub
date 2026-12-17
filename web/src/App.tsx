@@ -1,23 +1,40 @@
 import type { Session } from "@supabase/supabase-js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, localDeps, setSession, supabase, type FeedItem, type PackageResult, type Pkg, type SourceInfo } from "./api";
-import { fmt, safeHref, sortLikeServer } from "./lib";
+import { DropZone, FileButton } from "./FilePick";
+import { fmt, fmtShort, safeHref, sortLikeServer } from "./lib";
+import { useReveal } from "./motion";
 import { ScanTable } from "./ScanTable";
+import { Summary } from "./Summary";
 
 type Tab = "scan" | "feed" | "projects";
 
-/** 같은 파일을 다시 골라도 onChange 가 일어나도록 선택을 비운다 */
-const takeFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-  const f = e.target.files?.[0];
-  e.target.value = "";
-  return f;
-};
+const msg = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
+
+function Busy({ text }: { text: string }) {
+  return (
+    <p className="busy" role="status">
+      <span className="spin" aria-hidden="true" />
+      {text}
+    </p>
+  );
+}
+
+function Alert({ text }: { text: string | null }) {
+  if (!text) return null;
+  return (
+    <p className="alert" role="alert">
+      {text}
+    </p>
+  );
+}
 
 function ScanTab() {
   const [results, setResults] = useState<PackageResult[] | null>(null);
   const [skipped, setSkipped] = useState<Pkg[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [fileName, setFileName] = useState<string | null>(null);
 
   const [hasSaved, setHasSaved] = useState(() => (localDeps.load()?.length ?? 0) > 0);
 
@@ -30,25 +47,25 @@ function ScanTab() {
     api
       .scan(saved)
       .then((r) => alive && setResults(r.results))
-      .catch((e) => alive && setError((e as Error).message))
+      .catch((e) => alive && setError(msg(e)))
       .finally(() => alive && setBusy(false));
     return () => {
       alive = false;
     };
   }, []);
 
-  const onFile = async (f: File | undefined) => {
-    if (!f) return;
+  const onFile = async (f: File) => {
     setError(null);
     setBusy(true);
     try {
       const r = await api.scanLockfile(await f.text());
       localDeps.save(r.packages);
       setHasSaved(true);
+      setFileName(f.name);
       setResults(r.results);
       setSkipped(r.skipped);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
+      setError(msg(e));
     } finally {
       setBusy(false);
     }
@@ -63,48 +80,70 @@ function ScanTab() {
       const fixed = new Map(r.results.map((x) => [`${x.name}@${x.version}`, x]));
       setResults(sortLikeServer(results!.map((x) => fixed.get(`${x.name}@${x.version}`) ?? x)));
     } catch (e) {
-      setError(String((e as Error).message));
+      setError(msg(e));
     } finally {
       setBusy(false);
     }
   };
+  const clear = () => {
+    localDeps.clear();
+    setHasSaved(false);
+    setResults(null);
+    setSkipped([]);
+    setFileName(null);
+    setError(null);
+  };
 
   return (
-    <section>
-      <p>
-        <code>package-lock.json</code>을 올리면 패키지별 취약점, 권장 버전, 지원 중단 여부를 보여줍니다. 비회원의 의존성 목록은 이 브라우저에만
-        저장됩니다.
-      </p>
-      <label>
-        package-lock.json 선택{" "}
-        <input type="file" accept=".json,application/json" onChange={(e) => onFile(takeFile(e))} disabled={busy} />
-      </label>
-      {(results || hasSaved) && (
-        <button
-          onClick={() => {
-            localDeps.clear();
-            setHasSaved(false);
-            setResults(null);
-            setError(null);
-          }}
-        >
-          저장한 목록 지우기
-        </button>
+    <>
+      <section className={`hero ${results ? "compact" : ""}`}>
+        <div className="hero-t">
+          <h1>의존성 점검</h1>
+          <p className="lead">
+            <code>package-lock.json</code>을 올리면 패키지마다 알려진 취약점, 실제 공격에 쓰이는지, 권장 버전, 지원 중단 여부를 보여줍니다.
+          </p>
+          <div className="row">
+            {results && <FileButton label="다른 파일 올리기" onFile={onFile} disabled={busy} />}
+            {(results || hasSaved) && (
+              <button className="btn ghost" onClick={clear} disabled={busy}>
+                저장한 목록 지우기
+              </button>
+            )}
+            {fileName && <span className="mut">{fileName}</span>}
+          </div>
+        </div>
+        {!results && <DropZone onFile={onFile} disabled={busy} />}
+      </section>
+
+      {busy && <Busy text="점검 중입니다. 패키지가 많으면 조금 걸립니다." />}
+      <Alert text={error} />
+
+      {results && (
+        <>
+          <Summary results={results} />
+          {failed.length > 0 && (
+            <div className="alert warn">
+              <span>확인 실패 {failed.length}개는 문제 없음이 아니라 아직 모르는 상태입니다.</span>
+              <button className="btn" onClick={retryFailed} disabled={busy}>
+                실패한 패키지 다시 점검
+              </button>
+            </div>
+          )}
+          <ScanTable results={results} />
+        </>
       )}
-      {busy && <p className="muted">점검 중…</p>}
-      {error && <p className="error">{error}</p>}
-      {failed.length > 0 && (
-        <p className="error">
-          확인 실패 {failed.length}개 (문제 없음이 아닙니다) <button onClick={retryFailed} disabled={busy}>실패한 패키지 다시 점검</button>
-        </p>
-      )}
-      {results && <ScanTable results={results} />}
       {skipped.length > 0 && (
-        <p className="muted">점검 제외 (레지스트리 정확 버전 아님): {skipped.map((s) => `${s.name}@${s.version}`).join(", ")}</p>
+        <p className="mut note">점검 제외 (레지스트리의 정확한 버전이 아님): {skipped.map((s) => `${s.name}@${s.version}`).join(", ")}</p>
       )}
-    </section>
+    </>
   );
 }
+
+const TYPES = [
+  [null, "전체"],
+  ["advisory", "보안 권고"],
+  ["news", "뉴스"],
+] as const;
 
 function FeedTab() {
   const [type, setType] = useState<"advisory" | "news" | null>(null);
@@ -133,7 +172,7 @@ function FeedTab() {
         setItems((prev) => (cursor ? [...prev, ...r.items] : r.items));
         setNext(r.nextCursor);
       } catch (e) {
-        if (id === reqId.current) setError((e as Error).message);
+        if (id === reqId.current) setError(msg(e));
       } finally {
         if (id === reqId.current) setBusy(false);
       }
@@ -152,81 +191,119 @@ function FeedTab() {
     api
       .sources()
       .then((r) => alive && setSources(r.sources))
-      .catch((e) => alive && setSourcesError((e as Error).message));
+      .catch((e) => alive && setSourcesError(msg(e)));
     return () => {
       alive = false;
     };
   }, []);
 
+  const list = useReveal<HTMLOListElement>(items.length);
   const label = (id: string) => areas.find((a) => a.id === id)?.label ?? id;
   const srcName = (id: string) => sources.find((s) => s.id === id)?.name ?? id;
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id].sort()));
+  const failing = sources.filter((s) => s.lastError).length;
 
   return (
-    <section>
+    <>
+      <section className="head">
+        <h1>피드</h1>
+        <p className="lead">보안 권고와 개발 뉴스를 한곳에 모았습니다. 기사 본문은 저장하지 않고 원문으로 연결합니다.</p>
+      </section>
+
       <div className="filters" role="toolbar" aria-label="필터">
-        <span className="muted">유형</span>
-        {([[null, "전체"], ["advisory", "보안 권고"], ["news", "뉴스"]] as const).map(([id, l]) => (
-          <button key={l} className={`chip ${type === id ? "on" : ""}`} aria-pressed={type === id} onClick={() => setType(id)}>
-            {l}
-          </button>
-        ))}
-        <span className="muted">영역</span>
-        {areas.map((a) => (
-          <button key={a.id} className={`chip ${picked.includes(a.id) ? "on" : ""}`} aria-pressed={picked.includes(a.id)} onClick={() => toggle(a.id)}>
-            {a.label}
-          </button>
-        ))}
-        {picked.length > 0 && (
-          <button className="chip" onClick={() => setPicked([])}>
-            영역 해제
-          </button>
-        )}
+        <div className="seg-ctl" role="group" aria-label="유형">
+          {TYPES.map(([id, l]) => (
+            <button key={l} className={type === id ? "on" : ""} aria-pressed={type === id} onClick={() => setType(id)}>
+              {l}
+            </button>
+          ))}
+        </div>
+        <div className="chips" role="group" aria-label="영역">
+          {areas.map((a) => (
+            <button key={a.id} className={`chip ${picked.includes(a.id) ? "on" : ""}`} aria-pressed={picked.includes(a.id)} onClick={() => toggle(a.id)}>
+              {a.label}
+            </button>
+          ))}
+          {picked.length > 0 && (
+            <button className="chip clear" onClick={() => setPicked([])}>
+              영역 해제
+            </button>
+          )}
+        </div>
       </div>
-      {error && <p className="error">{error}</p>}
-      {!busy && items.length === 0 && !error && <p className="muted">항목이 없습니다.</p>}
-      <ul className="feed">
+
+      <Alert text={error} />
+      {!busy && items.length === 0 && !error && <p className="empty">조건에 맞는 항목이 없습니다.</p>}
+      <ol className="feed" ref={list}>
         {items.map((it) => (
-          <li key={`${it.type}-${it.id}`}>
-            <span className={`badge ${it.type === "advisory" ? "b-vuln" : "b-ok"}`}>{it.type === "advisory" ? "보안 권고" : "뉴스"}</span>{" "}
-            <a href={safeHref(it.link)} target="_blank" rel="noopener noreferrer">
-              {it.title}
-            </a>
-            {it.myProject && <span className="badge b-kev">내 프로젝트 해당</span>}
-            <div className="muted">
-              {srcName(it.source)} · {fmt(it.publishedAt)} · {it.areas.map(label).join(", ")}
-              {it.packages.length > 0 && ` · ${it.packages.join(", ")}`}
+          <li key={`${it.type}-${it.id}`} data-reveal className={it.myProject ? "mine" : ""}>
+            <div className="f-side">
+              <span className={`tag t-${it.type}`}>{it.type === "advisory" ? "보안 권고" : "뉴스"}</span>
+              <time className="mut">{fmtShort(it.publishedAt)}</time>
             </div>
+            <div className="f-main">
+              <a href={safeHref(it.link)} target="_blank" rel="noopener noreferrer">
+                {it.title}
+              </a>
+              <p className="mut">
+                {srcName(it.source)}
+                {it.areas.length > 0 && ` · ${it.areas.map(label).join(", ")}`}
+                {it.packages.length > 0 && (
+                  <>
+                    {" · "}
+                    {it.packages.map((p) => (
+                      <code key={p}>{p}</code>
+                    ))}
+                  </>
+                )}
+              </p>
+            </div>
+            {it.myProject && <span className="badge b-kev">내 프로젝트 해당</span>}
           </li>
         ))}
-      </ul>
-      {busy && <p className="muted">불러오는 중…</p>}
-      {next && !busy && <button onClick={() => load(next)}>더 보기</button>}
-      <h4>출처 상태</h4>
-      {sourcesError && <p className="error">출처 상태를 불러오지 못했습니다: {sourcesError}</p>}
-      <ul className="muted">
-        {sources.map((s) => (
-          <li key={s.id}>
-            {s.name}
-            {s.official ? "" : " (비공식)"}: 마지막 성공 {fmt(s.lastSuccessAt)}
-            {s.lastError && ` · 최근 실패: ${s.lastError}`}
-          </li>
-        ))}
-      </ul>
-    </section>
+      </ol>
+      {busy && <Busy text="불러오는 중" />}
+      {next && !busy && (
+        <div className="more">
+          <button className="btn" onClick={() => load(next)}>
+            더 보기
+          </button>
+        </div>
+      )}
+
+      <section className="sources" aria-labelledby="src-h">
+        <h2 id="src-h">
+          출처 상태 <span className="mut">{sources.length ? (failing ? `${failing}곳 최근 실패` : "모두 정상") : ""}</span>
+        </h2>
+        {sourcesError && <p className="alert">출처 상태를 불러오지 못했습니다: {sourcesError}</p>}
+        <ul>
+          {sources.map((s) => (
+            <li key={s.id} className={s.lastError ? "bad" : ""}>
+              <span className="dot" aria-hidden="true" />
+              <div>
+                <b>{s.name}</b>
+                {!s.official && <span className="mut"> · 비공식</span>}
+                <p className="mut">마지막 성공 {fmt(s.lastSuccessAt)}</p>
+                {s.lastError && <p className="err">최근 실패: {s.lastError}</p>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
   );
 }
 
 const STATUS_LABEL: Record<string, string> = { none: "-", change_required: "변경 필요", resolved: "해결됨" };
 
 function ProjectsTab() {
-  const [list, setList] = useState<{ id: string; name: string; updatedAt: string }[]>([]);
+  const [list, setList] = useState<{ id: string; name: string; updatedAt: string }[] | null>(null);
   const [open, setOpen] = useState<Awaited<ReturnType<typeof api.project>> | null>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const refresh = useCallback(() => api.projects().then((r) => setList(r.projects)).catch((e) => setError((e as Error).message)), []);
+  const refresh = useCallback(() => api.projects().then((r) => setList(r.projects)).catch((e) => setError(msg(e))), []);
   useEffect(() => {
     refresh();
   }, [refresh]);
@@ -236,7 +313,7 @@ function ProjectsTab() {
     try {
       await fn();
     } catch (e) {
-      setError((e as Error).message);
+      setError(msg(e));
     } finally {
       setBusy(false);
     }
@@ -249,59 +326,106 @@ function ProjectsTab() {
       const p = await api.project(id);
       if (n === openReq.current) setOpen(p);
     });
+  const create = (f: File) =>
+    run(async () => {
+      const r = await api.createProject(name.trim(), await f.text());
+      setName("");
+      await refresh();
+      await openProject(r.project.id);
+    });
 
   return (
-    <section>
-      <h3>새 프로젝트</h3>
-      <label>
-        프로젝트 이름 <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
-      </label>{" "}
-      <label>
-        lock 파일{" "}
-        <input
-          type="file"
-          accept=".json,application/json"
-          disabled={busy || !name.trim()}
-          onChange={(e) => {
-            const f = takeFile(e);
-            if (f) run(async () => { const r = await api.createProject(name.trim(), await f.text()); setName(""); await refresh(); await openProject(r.project.id); });
-          }}
-        />
-      </label>
-      {error && <p className="error">{error}</p>}
-      <h3>내 프로젝트</h3>
-      <ul>
-        {list.map((p) => (
-          <li key={p.id}>
-            <button className="link" disabled={busy} onClick={() => openProject(p.id)}>{p.name}</button> <span className="muted">{fmt(p.updatedAt)}</span>
-          </li>
-        ))}
-      </ul>
-      {open && (
-        <div>
-          <h3>{open.project.name}</h3>
-          <label>
-            lock 파일 다시 올리기{" "}
-            <input type="file" accept=".json,application/json" disabled={busy} onChange={(e) => { const f = takeFile(e); if (f) run(async () => { await api.reupload(open.project.id, await f.text()); await openProject(open.project.id); }); }} />
-          </label>
-          <button disabled={busy} onClick={() => run(async () => { await api.recheck(open.project.id); await openProject(open.project.id); })}>다시 점검</button>{" "}
-          <button
-            className="danger"
-            disabled={busy}
-            onClick={() => {
-              if (!window.confirm(`"${open.project.name}" 프로젝트와 저장된 의존성·점검 결과·보고 기록을 지웁니다. 되돌릴 수 없습니다.`)) return;
-              run(async () => { await api.deleteProject(open.project.id); setOpen(null); await refresh(); });
-            }}
-          >
-            프로젝트 삭제
-          </button>
-          <ScanTable
-            results={sortLikeServer(open.checks.map((c) => c.result))}
-            statusOf={(r) => STATUS_LABEL[open.checks.find((c) => c.packageName === r.name && c.installedVersion === r.version)?.status ?? "none"]}
-          />
+    <>
+      <section className="head">
+        <h1>내 프로젝트</h1>
+        <p className="lead">lock 파일을 프로젝트로 저장해 두면 새 권고가 나올 때 다시 확인하고, 해당되면 메일로 알려줍니다.</p>
+      </section>
+      <Alert text={error} />
+      <div className="proj">
+        <aside>
+          <form className="new" onSubmit={(e) => e.preventDefault()}>
+            <label htmlFor="pname">새 프로젝트 이름</label>
+            <input id="pname" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder="예: 사내 관리자 웹" />
+            <FileButton label="lock 파일 골라 저장" onFile={create} disabled={busy || !name.trim()} />
+          </form>
+          <ul className="plist">
+            {list === null && <li className="mut">불러오는 중</li>}
+            {list?.length === 0 && <li className="mut">아직 저장한 프로젝트가 없습니다.</li>}
+            {list?.map((p) => (
+              <li key={p.id}>
+                <button
+                  className={open?.project.id === p.id ? "on" : ""}
+                  aria-current={open?.project.id === p.id ? "true" : undefined}
+                  disabled={busy}
+                  onClick={() => openProject(p.id)}
+                >
+                  <b>{p.name}</b>
+                  <span className="mut">{fmt(p.updatedAt)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </aside>
+        <div className="pmain">
+          {busy && <Busy text="처리 중" />}
+          {!open && !busy && (
+            <div className="blank">
+              <p>왼쪽에서 프로젝트를 고르거나, 이름을 적고 lock 파일을 올려 새로 만드세요.</p>
+            </div>
+          )}
+          {open && (
+            <>
+              <div className="phead">
+                <h2>{open.project.name}</h2>
+                <div className="row">
+                  <FileButton
+                    label="lock 파일 다시 올리기"
+                    disabled={busy}
+                    onFile={(f) =>
+                      run(async () => {
+                        await api.reupload(open.project.id, await f.text());
+                        await openProject(open.project.id);
+                      })
+                    }
+                  />
+                  <button
+                    className="btn ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        await api.recheck(open.project.id);
+                        await openProject(open.project.id);
+                      })
+                    }
+                  >
+                    다시 점검
+                  </button>
+                  <button
+                    className="btn danger"
+                    disabled={busy}
+                    onClick={() => {
+                      if (!window.confirm(`"${open.project.name}" 프로젝트와 저장된 의존성·점검 결과·보고 기록을 지웁니다. 되돌릴 수 없습니다.`)) return;
+                      run(async () => {
+                        await api.deleteProject(open.project.id);
+                        setOpen(null);
+                        await refresh();
+                      });
+                    }}
+                  >
+                    삭제
+                  </button>
+                </div>
+              </div>
+              <Summary results={open.checks.map((c) => c.result)} />
+              <ScanTable
+                results={sortLikeServer(open.checks.map((c) => c.result))}
+                statusOf={(r) => STATUS_LABEL[open.checks.find((c) => c.packageName === r.name && c.installedVersion === r.version)?.status ?? "none"]}
+              />
+            </>
+          )}
         </div>
-      )}
-    </section>
+      </div>
+    </>
   );
 }
 
@@ -325,41 +449,51 @@ export function App() {
 
   // repo 권한은 요청하지 않는다 (기본 범위만)
   const login = () => supabase?.auth.signInWithOAuth({ provider: "github", options: { redirectTo: window.location.href } });
+  const meta = sess?.user.user_metadata as { user_name?: string; avatar_url?: string } | undefined;
+  const tabs: [Tab, string][] = [["scan", "점검"], ["feed", "피드"], ...(sess ? ([["projects", "내 프로젝트"]] as [Tab, string][]) : [])];
 
   return (
-    <div className="wrap">
-      <header>
-        <h1>IT News Hub</h1>
-        <div>
-          {supabase ? (
-            sess ? (
-              <>
-                <span className="muted">{sess.user.email ?? sess.user.id}</span> <button onClick={() => supabase!.auth.signOut()}>로그아웃</button>
-              </>
+    <>
+      <header className="bar">
+        <div className="bar-in">
+          <a className="brand" href="/">
+            <span className="mark" aria-hidden="true" />
+            IT News Hub
+          </a>
+          <nav aria-label="탭">
+            {tabs.map(([id, label]) => (
+              <button key={id} className={tab === id ? "on" : ""} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
+                {label}
+              </button>
+            ))}
+          </nav>
+          <div className="who">
+            {supabase ? (
+              sess ? (
+                <>
+                  {meta?.avatar_url && <img src={meta.avatar_url} alt="" width={28} height={28} />}
+                  <span className="mut name">{meta?.user_name ?? sess.user.email ?? "로그인됨"}</span>
+                  <button className="btn ghost sm" onClick={() => supabase!.auth.signOut()}>
+                    로그아웃
+                  </button>
+                </>
+              ) : (
+                <button className="btn sm" onClick={login}>
+                  GitHub 로그인
+                </button>
+              )
             ) : (
-              <button onClick={login}>GitHub 로그인</button>
-            )
-          ) : (
-            <span className="muted">로그인 설정 없음</span>
-          )}
+              <span className="mut">로그인 설정 없음</span>
+            )}
+          </div>
         </div>
       </header>
-      <nav aria-label="탭">
-        {(
-          [
-            ["scan", "점검"],
-            ["feed", "피드"],
-            ...(sess ? [["projects", "내 프로젝트"]] : []),
-          ] as [Tab, string][]
-        ).map(([id, label]) => (
-          <button key={id} className={tab === id ? "on" : ""} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
-            {label}
-          </button>
-        ))}
-      </nav>
-      {tab === "scan" && <ScanTab />}
-      {tab === "feed" && <FeedTab />}
-      {tab === "projects" && sess && <ProjectsTab key={sess.user.id} />}
-    </div>
+      <main className="page">
+        {tab === "scan" && <ScanTab />}
+        {tab === "feed" && <FeedTab />}
+        {tab === "projects" && sess && <ProjectsTab key={sess.user.id} />}
+      </main>
+      <footer className="foot">출처: OSV, npm, GitHub Advisory, KISA, CISA KEV, Hacker News, GeekNews, OpenAI, Anthropic</footer>
+    </>
   );
 }

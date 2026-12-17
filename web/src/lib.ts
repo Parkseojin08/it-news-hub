@@ -12,6 +12,9 @@ export function safeHref(link: string): string | undefined {
 }
 
 export const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("ko-KR") : "-");
+/** 목록용 짧은 날짜: 12월 17일 오후 12:55 */
+export const fmtShort = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : "-";
 
 /** 숫자를 숫자로 비교한다 ("10.0.0" > "9.0.0") */
 const natural = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
@@ -34,3 +37,14 @@ export function parsePkgList(v: unknown): Pkg[] | null {
   }
   return out;
 }
+
+export type StateKey = "kev" | "vuln" | "dep" | "fail" | "ok";
+/** 화면에 보이는 대표 상태 하나 (정렬 순서와 같은 우선순위) */
+export function stateOf(r: PackageResult): StateKey {
+  if (r.activelyExploited) return "kev";
+  if (r.vulns.length > 0) return "vuln";
+  if (r.state === "failed") return "fail";
+  if (r.deprecated) return "dep";
+  return "ok";
+}
+export const STATE_LABEL: Record<StateKey, string> = { kev: "실제 공격 중", vuln: "취약", dep: "deprecated", fail: "확인 실패", ok: "문제 없음" };

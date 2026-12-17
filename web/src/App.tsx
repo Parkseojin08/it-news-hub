@@ -6,6 +6,7 @@ import { fmt, fmtShort, safeHref, sortLikeServer } from "./lib";
 import { useReveal } from "./motion";
 import { ScanTable } from "./ScanTable";
 import { Summary } from "./Summary";
+import { ThemeToggle } from "./Theme";
 
 type Tab = "scan" | "feed" | "projects";
 
@@ -468,6 +469,7 @@ export function App() {
             ))}
           </nav>
           <div className="who">
+            <ThemeToggle />
             {supabase ? (
               sess ? (
                 <>

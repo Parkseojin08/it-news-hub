@@ -39,6 +39,8 @@ nav button:hover { color: var(--ink); }
 nav button.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
 .who { display: flex; align-items: center; gap: 10px; }
 .who img { border-radius: 50%; }
+.icon-btn { display: grid; place-items: center; width: 44px; height: 44px; border: 0; background: none; color: var(--ink); cursor: pointer; border-radius: 50%; }
+.icon-btn:hover { background: var(--soft); }
 .who .name { font-size: 14px; }
 @media (max-width: 640px) {
   .bar-in { gap: 0 12px; padding-top: 8px; }

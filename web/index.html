@@ -7,6 +7,13 @@
     <meta name="description" content="package-lock.json 의존성 취약점 점검, 보안 권고와 개발 뉴스 피드" />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#1a1a19" media="(prefers-color-scheme: dark)" />
+    <script>
+      // 저장한 화면 모드를 첫 그리기 전에 적용한다 (src/Theme.tsx)
+      try {
+        var t = localStorage.getItem("theme");
+        if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

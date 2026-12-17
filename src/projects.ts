@@ -22,9 +22,8 @@ export async function saveProjectLock(
   const prev = await repo.getCheckResults(project.id);
   const results = await scanPackages(pkgs, { ...scan, kevLookup: (c) => repo.kevLookup(c) });
   const { rows } = applyResults(project.id, prev, results, { reupload: opts.reupload, now });
-  await repo.replaceDependencies(project.id, pkgs);
-  for (const r of rows) await repo.upsertCheckResult(r);
-  await repo.deleteCheckResultsExcept(project.id, pkgs.map((p) => `${p.name}@${p.version}`));
+  // 의존성 교체·결과 저장·지난 결과 삭제를 한 트랜잭션으로 (외부 조회인 점검은 트랜잭션 밖에서 먼저 한다)
+  await repo.saveProjectState(project.id, { deps: pkgs, rows, keepKeys: pkgs.map((p) => `${p.name}@${p.version}`) });
   return { results, statuses: rows.map((r) => ({ name: r.packageName, version: r.installedVersion, status: r.status })) };
 }
 
@@ -90,8 +89,9 @@ export async function matchPendingAdvisories(
     );
     const mine = [...keys].map((k) => byKey.get(k)).filter((r): r is NonNullable<typeof r> => !!r);
     const prev = await repo.getCheckResults(projectId);
-    const { rows, transitions } = applyResults(projectId, prev, mine, { reupload: false, now });
-    for (const r of rows) await repo.upsertCheckResult(r);
+    const currentKeys = new Set((await repo.getDependencies(projectId)).map((d) => `${d.name}@${d.version}`));
+    const { rows, transitions } = applyResults(projectId, prev, mine, { reupload: false, now, currentKeys });
+    await repo.saveProjectState(projectId, { rows });
     out.recomputed += rows.length;
     for (const t of transitions.filter((t) => t.to === "change_required")) {
       const rec = await repo.createReport({

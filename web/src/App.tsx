@@ -1,11 +1,20 @@
 import type { Session } from "@supabase/supabase-js";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, localDeps, setSession, supabase, type FeedItem, type PackageResult, type Pkg, type SourceInfo } from "./api";
 import { ScanTable } from "./ScanTable";
 
 type Tab = "scan" | "feed" | "projects";
 
 const readFile = (f: File) => f.text();
+/** http·https 링크만 건다. 서버가 이미 거르지만 화면에서도 한 번 더 확인한다 */
+const safeHref = (link: string) => {
+  try {
+    const u = new URL(link);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.href : undefined;
+  } catch {
+    return undefined;
+  }
+};
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("ko-KR") : "-");
 
 function ScanTab() {
@@ -91,28 +100,52 @@ function FeedTab() {
   const [areas, setAreas] = useState<{ id: string; label: string }[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [sources, setSources] = useState<SourceInfo[]>([]);
+  const [sourcesError, setSourcesError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = async (cursor: string | null) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await api.feed({ type, areas: picked, cursor });
-      setAreas(r.areas);
-      setItems((prev) => (cursor ? [...prev, ...r.items] : r.items));
-      setNext(r.nextCursor);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  // 마지막 요청의 응답만 반영한다 (필터를 빠르게 바꿀 때 늦게 온 예전 응답이 덮어쓰지 않게)
+  const reqId = useRef(0);
+  const filterKey = `${type ?? ""}|${picked.join(",")}`;
+
+  const load = useCallback(
+    async (cursor: string | null) => {
+      const id = ++reqId.current;
+      setBusy(true);
+      setError(null);
+      try {
+        const r = await api.feed({ type, areas: picked, cursor });
+        if (id !== reqId.current) return;
+        setAreas(r.areas);
+        setItems((prev) => (cursor ? [...prev, ...r.items] : r.items));
+        setNext(r.nextCursor);
+      } catch (e) {
+        if (id === reqId.current) setError((e as Error).message);
+      } finally {
+        if (id === reqId.current) setBusy(false);
+      }
+    },
+    // filterKey 가 type·picked 를 대표한다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filterKey],
+  );
   useEffect(() => {
+    setItems([]);
+    setNext(null);
     load(null);
-  }, [type, picked.join(",")]);
+    return () => {
+      reqId.current++; // 언마운트·필터 변경 뒤 도착한 응답은 버린다
+    };
+  }, [load]);
   useEffect(() => {
-    api.sources().then((r) => setSources(r.sources)).catch(() => {});
+    let alive = true;
+    api
+      .sources()
+      .then((r) => alive && setSources(r.sources))
+      .catch((e) => alive && setSourcesError((e as Error).message));
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const label = (id: string) => areas.find((a) => a.id === id)?.label ?? id;
@@ -146,7 +179,7 @@ function FeedTab() {
         {items.map((it) => (
           <li key={`${it.type}-${it.id}`}>
             <span className={`badge ${it.type === "advisory" ? "b-vuln" : "b-ok"}`}>{it.type === "advisory" ? "보안 권고" : "뉴스"}</span>{" "}
-            <a href={it.link} target="_blank" rel="noreferrer">
+            <a href={safeHref(it.link)} target="_blank" rel="noopener noreferrer">
               {it.title}
             </a>
             {it.myProject && <span className="badge b-kev">내 프로젝트 해당</span>}
@@ -160,6 +193,7 @@ function FeedTab() {
       {busy && <p className="muted">불러오는 중…</p>}
       {next && !busy && <button onClick={() => load(next)}>더 보기</button>}
       <h4>출처 상태</h4>
+      {sourcesError && <p className="error">출처 상태를 불러오지 못했습니다: {sourcesError}</p>}
       <ul className="muted">
         {sources.map((s) => (
           <li key={s.id}>

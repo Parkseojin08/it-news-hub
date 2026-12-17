@@ -146,5 +146,5 @@ export const ProjectDetailResponseSchema = z
   .openapi("ProjectDetailResponse");
 
 export const ProjectIdParamSchema = z.object({
-  id: z.string().openapi({ param: { name: "id", in: "path" }, example: "3f0e1c2a-0000-4000-8000-000000000000" }),
+  id: z.string().uuid().openapi({ param: { name: "id", in: "path" }, example: "3f0e1c2a-0000-4000-8000-000000000000" }),
 });

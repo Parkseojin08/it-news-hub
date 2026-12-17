@@ -125,6 +125,21 @@ describe("PgRepo (실제 PostgreSQL)", () => {
     await repo.deleteCheckResultsExcept(p.id, []); // 빈 목록 = 전부 지움
     expect(await repo.getCheckResults(p.id)).toEqual([]);
 
+    // saveProjectState: 의존성 교체 + 일괄 upsert + 나머지 삭제를 한 트랜잭션으로
+    await repo.saveProjectState(p.id, {
+      deps: [{ name: "a", version: "3.0.0" }],
+      rows: [{ ...base, installedVersion: "3.0.0", status: "change_required", requiredVersion: "3.0.1", result }],
+      keepKeys: ["a@3.0.0"],
+    });
+    expect(await repo.getDependencies(p.id)).toEqual([{ name: "a", version: "3.0.0" }]);
+    expect((await repo.getCheckResults(p.id)).map((r) => [r.installedVersion, r.status])).toEqual([["3.0.0", "change_required"]]);
+    // 중간에 실패하면 아무것도 바뀌지 않는다 (잘못된 status 로 check 제약 위반)
+    await expect(
+      repo.saveProjectState(p.id, { deps: [], rows: [{ ...base, installedVersion: "4.0.0", status: "bogus" as any, result }], keepKeys: [] }),
+    ).rejects.toThrow();
+    expect(await repo.getDependencies(p.id)).toEqual([{ name: "a", version: "3.0.0" }]);
+    expect((await repo.getCheckResults(p.id)).length).toBe(1);
+
     const r1 = await repo.createReport({ projectId: p.id, packageName: "a", dedupKey: "k1", toEmail: "a@example.com", payload: { projectName: "proj", packageName: "a", version: "1.0.0", vulnIds: ["X"], recommended: "1.0.1" } });
     expect(r1).not.toBeNull();
     expect(await repo.createReport({ ...r1!, dedupKey: "k1" })).toBeNull();

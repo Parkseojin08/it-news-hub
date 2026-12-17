@@ -16,6 +16,9 @@ const MSG_NOT_LOCK =
 const MSG_PACKAGE_JSON =
   "package.json 만으로는 설치된 정확한 버전을 알 수 없습니다. 같은 폴더의 package-lock.json 파일을 올려 주세요.";
 
+/** 레지스트리가 아닌 출처 (git, 파일, 링크, 워크스페이스) */
+const NON_REGISTRY = /^(git(\+[a-z]+)?:|git@|github:|gitlab:|bitbucket:|file:|link:|workspace:)/i;
+
 function nameFromPath(path: string): string | null {
   const idx = path.lastIndexOf("node_modules/");
   if (idx < 0) return null;
@@ -62,7 +65,14 @@ export function parseLockfile(text: string): LockParseResult {
     for (const [path, entry] of Object.entries(packages as Record<string, any>)) {
       if (path === "" || !entry || typeof entry !== "object") continue; // 루트 프로젝트
       if (entry.link === true) continue; // 워크스페이스 링크
+      // node_modules 밖 경로는 워크스페이스 원본(packages/a 등)이다. 레지스트리 패키지가 아니다
+      if (!path.includes("node_modules/")) continue;
       const name = typeof entry.name === "string" ? entry.name : nameFromPath(path);
+      // git·파일·링크 의존성은 version 이 semver 여도 레지스트리 버전이 아니다 (같은 이름 공개 패키지와 잘못 대조 방지)
+      if (typeof entry.resolved === "string" && NON_REGISTRY.test(entry.resolved)) {
+        if (name) skipped.set(`${name}@${entry.resolved}`, { name, version: entry.resolved });
+        continue;
+      }
       add(name, entry.version);
     }
   } else if (obj.dependencies && typeof obj.dependencies === "object") {

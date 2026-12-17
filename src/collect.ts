@@ -1,7 +1,7 @@
 import sourcesConfig from "../config/sources.json";
 import { runCollector, type CollectorContext, type SourceConfig } from "./collectors";
 import type { Repo, SourceStatus } from "./db/repo";
-import type { FetchLike } from "./http";
+import { HttpError, type FetchLike } from "./http";
 import { matchPendingAdvisories } from "./projects";
 import type { MailAdapter, ReportPolicy } from "./report/interfaces";
 import { sendPendingReports, type SendSummary } from "./report/reporter";
@@ -15,6 +15,8 @@ export interface CollectDeps {
   hackerNewsTopN?: number;
   mailAdapter?: MailAdapter | null;
   reportPolicy?: ReportPolicy | null;
+  /** 잠든 출처를 깨운 뒤 다시 시도하기까지 기다리는 시간 (기본 45초) */
+  retryDelayMs?: number;
   /** 출처 ID 를 지정하면 주기와 상관없이 그 출처만 실행 */
   only?: string[];
 }
@@ -31,6 +33,23 @@ export interface CollectSummary {
   sources: SourceRunResult[];
   matching: { matched: number; reportsCreated: number; recomputed: number; pending: number; givenUp: number } | { error: string };
   reports: SendSummary | { error: string };
+}
+
+/**
+ * 잠든 무료 서비스(Render 의 RSSHub 등)는 첫 요청에 502·503·504 를 주거나 시간 초과가 난다.
+ * 그 첫 요청이 서비스를 깨우므로 잠시 기다렸다 한 번 더 시도한다. 다른 오류는 바로 실패로 둔다.
+ */
+export async function runWithWakeRetry<T>(fn: () => Promise<T>, delayMs: number): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    const status = e instanceof HttpError ? e.status : null;
+    const msg = (e as Error).message ?? "";
+    const wakeable = status === 502 || status === 503 || status === 504 || /시간 초과|abort/i.test(msg);
+    if (!wakeable) throw e;
+    await new Promise((r) => setTimeout(r, delayMs));
+    return fn();
+  }
 }
 
 export function isDue(src: SourceConfig, st: SourceStatus | undefined, now: Date, toleranceMinutes: number): boolean {
@@ -64,7 +83,7 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
     }
     const at = new Date().toISOString();
     try {
-      const out = await runCollector(src, ctx);
+      const out = await runWithWakeRetry(() => runCollector(src, ctx), deps.retryDelayMs ?? 45_000);
       if (out.kev) await deps.repo.replaceKev(out.kev);
       // 패키지가 있는 새 권고는 저장할 때 "대조 대기"가 된다 (matchPendingAdvisories)
       const inserted = await deps.repo.insertFeedItems(out.items);

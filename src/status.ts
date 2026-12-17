@@ -16,10 +16,20 @@ export interface Transition {
   result: PackageResult;
 }
 
-function priorStatus(prev: StoredCheckResult[], name: string, version: string): { status: ResultStatus; required: string | null } {
+/**
+ * 이전 상태. 같은 이름·버전 기록이 있으면 그것을 쓴다.
+ * 없으면 같은 이름의 이전 기록을 이어받되, 그 이전 버전이 지금 의존성에서 사라졌을 때(버전을 올린 경우)만 이어받는다.
+ * 이전 버전이 아직 남아 있으면 새 버전은 새 패키지처럼 "없음"에서 시작한다 (리뷰 M: 해결됨·변경 필요 동시 표시 방지).
+ */
+function priorStatus(
+  prev: StoredCheckResult[],
+  name: string,
+  version: string,
+  currentKeys: Set<string>,
+): { status: ResultStatus; required: string | null } {
   const same = prev.find((p) => p.packageName === name && p.installedVersion === version);
   if (same) return { status: same.status, required: same.requiredVersion };
-  const byName = prev.filter((p) => p.packageName === name);
+  const byName = prev.filter((p) => p.packageName === name && !currentKeys.has(`${p.packageName}@${p.installedVersion}`));
   const cr = byName.find((p) => p.status === "change_required");
   if (cr) return { status: "change_required", required: cr.requiredVersion };
   if (byName.some((p) => p.status === "resolved")) return { status: "resolved", required: null };
@@ -30,13 +40,15 @@ export function applyResults(
   projectId: string,
   prev: StoredCheckResult[],
   results: PackageResult[],
-  opts: { reupload: boolean; now: string },
+  opts: { reupload: boolean; now: string; currentKeys?: Set<string> },
 ): { rows: StoredCheckResult[]; transitions: Transition[] } {
+  // 지금 의존성 전체의 name@version. 일부만 다시 계산할 때는 호출하는 쪽이 넘긴다
+  const currentKeys = opts.currentKeys ?? new Set(results.map((r) => `${r.name}@${r.version}`));
   const rows: StoredCheckResult[] = [];
   const transitions: Transition[] = [];
   for (const r of results) {
     if (r.state === "skipped") continue;
-    const before = priorStatus(prev, r.name, r.version);
+    const before = priorStatus(prev, r.name, r.version, currentKeys);
     let status: ResultStatus = before.status;
     let required = before.required;
 

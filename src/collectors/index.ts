@@ -1,4 +1,4 @@
-import { parseFeed } from "../feedParser";
+import { isHttpUrl, parseFeed } from "../feedParser";
 import { fetchWithTimeout, HttpError, mapLimit, type FetchLike } from "../http";
 import type { FeedItem, KevEntry } from "../types";
 
@@ -112,6 +112,11 @@ export function mapHnItem(it: any, sourceId: string): FeedItem | null {
 }
 
 export async function runCollector(src: SourceConfig, ctx: CollectorContext): Promise<CollectorOutput> {
+  const out = await collect(src, ctx);
+  return { ...out, items: out.items.filter((it) => isHttpUrl(it.link)) };
+}
+
+async function collect(src: SourceConfig, ctx: CollectorContext): Promise<CollectorOutput> {
   const url = resolveSourceUrl(src, ctx.env);
   switch (src.kind) {
     case "github_advisory": {

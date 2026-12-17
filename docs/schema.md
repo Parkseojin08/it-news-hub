@@ -1,6 +1,6 @@
 # DB 스키마
 
-마이그레이션: `migrations/0001_init.sql` (로컬 파일. 원격 DB 에 적용하지 않았다. 적용은 사용자가 한다).
+마이그레이션: `migrations/0001_init.sql`, `0002_advisory_match_queue.sql`, `0003_collect_schedule.sql`. 2026-12-15~17 Supabase `it-news-hub` 에 적용했다.
 자세한 설명은 Notion `PROJECT / IT News Hub / DB 설계서`.
 
 ## 원칙
@@ -16,7 +16,7 @@
 | --- | --- | --- | --- |
 | 출처 상태 | source_status | source_id | last_attempt_at, last_success_at, last_error |
 | 뉴스 항목 | news_items | id, link(unique) | source_id, title, published_at, collected_at |
-| 보안 권고 | advisories | id, link(unique) | source_id, title, published_at, advisory_id, cve_ids[], packages[] |
+| 보안 권고 | advisories | id, link(unique) | source_id, title, published_at, advisory_id, cve_ids[], packages[], vulnerable_ranges(jsonb), match_pending, match_attempts |
 | KEV 사본 | kev_entries | cve_id | vendor_project, product, vulnerability_name, date_added |
 | 프로젝트 | projects | id(uuid) | user_id(Supabase auth.users.id), name, notify_email |
 | 의존성 | dependencies | (project_id, name, version) | |
@@ -42,3 +42,9 @@ projects N─M advisories  (advisory_matches)
 | dependencies | name | 새 권고의 패키지를 쓰는 프로젝트 찾기 |
 | projects | user_id | 내 프로젝트 목록 |
 | report_log | state (sent 제외 부분 인덱스) | 보내지 않은 기록 |
+| advisories | id (match_pending 부분 인덱스) | 대조 대기 권고 |
+
+## 예약 실행 (0003)
+
+- 확장: `pg_cron`, `pg_net`. 함수 `public.trigger_collect()` 가 Vault 의 `collect_url`·`collect_token` 으로 `POST /api/collect` 를 비동기 호출한다. 토큰이 없으면 호출하지 않는다.
+- 작업 `it-news-hub-collect`: `17,47 * * * *`. anon·authenticated 는 함수를 부를 수 없다.

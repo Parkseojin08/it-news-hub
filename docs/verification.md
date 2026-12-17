@@ -23,10 +23,7 @@
 | CISA KEV JSON 주소 | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | 확인 | https://www.cisa.gov/known-exploited-vulnerabilities-catalog |
 | RSSHub 라이선스 | AGPL-3.0. 수정하지 않고 별도 서비스로 내부 수집용으로만 쓴다. 이 저장소는 RSSHub 코드를 포함하지 않는다 | 확인 | https://github.com/DIYgod/RSSHub |
 | RSSHub 메모리 (실제) | Render 무료 512MB 에서 공식 이미지가 떠서 `/anthropic/news`·`/research`·`/engineering` 이 200 (2026-12-15). 장기 안정성은 지켜봐야 한다 | 확인 (첫 배포 기준) | https://it-news-hub-rsshub.onrender.com |
-| RSSHub 메모리 | 공식 문서·README 에 최소·권장 RAM 수치가 없다. `MEMORY_MAX` 는 RAM 이 아니라 캐시 항목 수(기본 256). Puppeteer 라우트는 자원을 더 쓴다고만 적혀 있다. 이미지 `diygod/rsshub`, `ghcr.io/diygod/rsshub`, Chromium 포함 `:chromium-bundled` | **미검증** (문서에 없음) | https://docs.rsshub.app/deploy/ , https://docs.rsshub.app/deploy/config , https://github.com/DIYgod/RSSHub |
 | RSSHub Anthropic 응답 형식 (실제) | 직접 띄운 RSSHub 에서 세 라우트 모두 RSS 2.0 (news 10건, research·engineering 20건). description 에 본문 HTML 이 길게 들어 있어 XML 엔티티 한도(1000)를 넘겼다 → 해석 전에 본문 요소를 잘라내도록 수정. fixture `tests/fixtures/anthropic-*.rsshub.xml` | 확인 (실제 응답) | https://it-news-hub-rsshub.onrender.com/anthropic/news |
-| RSSHub Anthropic 응답 형식 | 소스에 `/anthropic/news`·`/research`·`/engineering` 라우트 존재. 공개 인스턴스 rsshub.app 은 Cloudflare 403. 로컬 Docker 로 띄워 확인하려 했으나 이 PC 의 Docker Desktop 이 자동으로 시작되지 않아 실제 응답·fixture 가 없다. 수집기는 일반 RSS 2.0 파서를 쓰고, 형식이 다르면 그 출처만 실패로 기록된다 | **미검증** | https://github.com/DIYgod/RSSHub/tree/master/lib/routes/anthropic |
-
 | RSSHub API reference (rsshub.app/api/reference) | 페이지·`/api/openapi.json` 모두 403. 같은 내용을 만드는 소스 `lib/api/index.ts` 를 읽었다: OpenAPIHono + createRoute, `/openapi.json`, Scalar `/reference`, 라우트 `/namespace`, `/namespace/{namespace}`, `/radar/rules`, `/radar/rules/{domain}`, `/route/status` 등 (모두 GET, 인증 없음) | 확인 (소스. 페이지는 **미검증**) | https://github.com/DIYgod/RSSHub/blob/master/lib/api/index.ts |
 
 ## 실제 호출 기록 (로컬, 2026-12-15)

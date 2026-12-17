@@ -115,6 +115,16 @@ export class MemoryRepo implements Repo {
   async getCheckResults(projectId: string) {
     return [...this.results.values()].filter((r) => r.projectId === projectId);
   }
+  async saveProjectState(projectId: string, state: { deps?: PackageRef[]; rows: StoredCheckResult[]; keepKeys?: string[] }) {
+    this.writes.push("saveProjectState");
+    if (state.deps) this.deps.set(projectId, [...state.deps]);
+    for (const r of state.rows) this.results.set(`${r.projectId}|${r.packageName}|${r.installedVersion}`, r);
+    if (state.keepKeys) {
+      const keep = new Set(state.keepKeys);
+      for (const [k, r] of this.results)
+        if (r.projectId === projectId && !keep.has(`${r.packageName}@${r.installedVersion}`)) this.results.delete(k);
+    }
+  }
   async upsertCheckResult(r: StoredCheckResult) {
     this.writes.push("upsertCheckResult");
     this.results.set(`${r.projectId}|${r.packageName}|${r.installedVersion}`, r);

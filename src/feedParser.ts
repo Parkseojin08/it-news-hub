@@ -89,3 +89,13 @@ export function normalizeLink(link: string): string {
     return link.trim();
   }
 }
+
+/** http·https 링크만 저장한다. javascript:·data: 같은 링크는 화면에서 위험하다 (리뷰 M) */
+export function isHttpUrl(link: string): boolean {
+  try {
+    const u = new URL(link.trim());
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}

@@ -39,6 +39,13 @@ export function createApp(deps: AppDeps) {
       }
     },
   });
+  // 처리하지 못한 오류·없는 경로도 같은 {error} 형식으로 답한다. 원문은 서버 로그에만 남긴다 (리뷰 M)
+  app.onError((err, c) => {
+    console.error(`[error] ${c.req.method} ${c.req.path}:`, err);
+    return c.json({ error: "서버 오류가 발생했습니다. 잠시 뒤에 다시 시도해 주세요" }, 500);
+  });
+  app.notFound((c) => c.json({ error: "없는 경로입니다" }, 404));
+
   // 상태 코드가 여러 개인 핸들러에서 응답 타입 추론을 맞추기 위한 도우미
   const send = (c: any, body: unknown, status = 200): never => c.json(body, status) as never;
   let inflight: ReturnType<typeof runCollection> | null = null;
@@ -248,8 +255,14 @@ export function createApp(deps: AppDeps) {
     const parsed = parseLockfile(body.content);
     if (!parsed.ok) return send(c, { error: parsed.message, code: parsed.code }, 422);
     const project = await deps.repo.createProject({ userId: user.id, name, notifyEmail: user.email });
-    const out = await saveProjectLock(deps.repo, project, parsed.packages, { fetch: deps.fetch }, { reupload: false });
-    return send(c, { project, ...out, skipped: parsed.skipped }, 201);
+    try {
+      const out = await saveProjectLock(deps.repo, project, parsed.packages, { fetch: deps.fetch }, { reupload: false });
+      return send(c, { project, ...out, skipped: parsed.skipped }, 201);
+    } catch (e) {
+      // 저장 중 실패하면 의존성·결과 없는 빈 프로젝트를 남기지 않는다
+      await deps.repo.deleteProject(project.id).catch(() => {});
+      throw e;
+    }
   });
 
   const ownProject = async (c: any) => {

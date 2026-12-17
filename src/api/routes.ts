@@ -112,7 +112,7 @@ export const getProjectRoute = createRoute({
   security: bearer,
   description: "프로젝트와 저장된 점검 결과·상태",
   request: { params: ProjectIdParamSchema },
-  responses: { 200: json(ProjectDetailResponseSchema, "프로젝트"), 401: err("로그인 필요"), 404: err("없거나 남의 프로젝트") },
+  responses: { 200: json(ProjectDetailResponseSchema, "프로젝트"), 400: err("id 형식 오류 (uuid)"), 401: err("로그인 필요"), 404: err("없거나 남의 프로젝트") },
 });
 
 export const reuploadRoute = createRoute({
@@ -139,7 +139,7 @@ export const deleteProjectRoute = createRoute({
   security: bearer,
   description: "프로젝트와 의존성·점검 결과·해당 표시·보고 기록 삭제",
   request: { params: ProjectIdParamSchema },
-  responses: { 204: { description: "삭제됨" }, 401: err("로그인 필요"), 404: err("없거나 남의 프로젝트") },
+  responses: { 204: { description: "삭제됨" }, 400: err("id 형식 오류 (uuid)"), 401: err("로그인 필요"), 404: err("없거나 남의 프로젝트") },
 });
 
 export const recheckRoute = createRoute({
@@ -149,5 +149,5 @@ export const recheckRoute = createRoute({
   security: bearer,
   description: "저장된 의존성으로 다시 점검 (확인 실패 재시도)",
   request: { params: ProjectIdParamSchema },
-  responses: { 200: json(ProjectSaveResponseSchema.omit({ skipped: true }), "점검 결과"), 401: err("로그인 필요"), 404: err("없거나 남의 프로젝트"), 429: err("요청 제한 초과 (클라이언트별 분당 요청 수 또는 동시 점검 수). Retry-After 헤더 참고"), },
+  responses: { 200: json(ProjectSaveResponseSchema.omit({ skipped: true }), "점검 결과"), 400: err("id 형식 오류 (uuid)"), 401: err("로그인 필요"), 404: err("없거나 남의 프로젝트"), 429: err("요청 제한 초과 (클라이언트별 분당 요청 수 또는 동시 점검 수). Retry-After 헤더 참고"), },
 });

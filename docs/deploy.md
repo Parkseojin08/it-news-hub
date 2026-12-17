@@ -1,27 +1,32 @@
 # 배포 권장 설정
 
-## 0. 현재 배포 상태 (2026-12-15)
+## 0. 현재 배포 상태 (2026-12-17)
 
 | 구성 | 위치 | 상태 |
 | --- | --- | --- |
 | 저장소 | https://github.com/Parkseojin08/it-news-hub (공개) | main |
-| 백엔드 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | live. 2026-12-15 사용자가 Render GitHub 앱에 저장소 권한을 줬다. 푸시하면 자동 배포된다 (커밋 2d3a772 에서 trigger new_commit 확인) |
+| 백엔드 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | live. main 푸시 시 자동 배포 (Render GitHub 앱 연결). 대시보드에서 Auto-Deploy 를 "After CI Checks Pass" 로 두면 CI(`ci.yml`) 통과 커밋만 배포된다 |
 | API 문서 | https://it-news-hub-api.onrender.com/api/reference | 동작 |
-| 웹 | Vercel `it-news-hub` https://it-news-hub-pi.vercel.app | READY. **Git 연동 없음** (파일을 직접 올려 배포). 2026-12-15 Vercel GitHub 앱 권한은 생겼으나 기존 프로젝트를 저장소에 잇는 것은 대시보드(Settings → Git)에서 해야 한다 |
-| DB | Supabase `it-news-hub` (ap-northeast-2) | 마이그레이션 적용됨 (테이블 9개, RLS) |
-| RSSHub | Render `it-news-hub-rsshub` (무료 Docker, 싱가포르) https://it-news-hub-rsshub.onrender.com | live. 공식 이미지 그대로 (`rsshub/Dockerfile`) |
-| 예약 수집 | GitHub Actions `collect` | **꺼짐**. Secret `COLLECT_URL` 은 넣음. `COLLECT_TOKEN` 은 Render 에 넣었고, GitHub Secret 에 같은 값을 넣어야 한다 |
+| 웹 | Vercel `it-news-hub` https://it-news-hub-pi.vercel.app | READY. Git 연동 없음 (파일을 직접 올려 배포). 웹을 고치면 다시 올려야 한다. 대시보드 Settings → Git 에서 저장소를 연결하면 자동 배포 |
+| DB | Supabase `it-news-hub` (ap-northeast-2) | 마이그레이션 0001·0002·0003 적용. API 가 `DATABASE_URL` 로 접속 |
+| RSSHub | Render `it-news-hub-rsshub` (무료 Docker, 싱가포르) https://it-news-hub-rsshub.onrender.com | live. 공식 이미지를 다이제스트로 고정 (`rsshub/Dockerfile`) |
+| 예약 수집 ① | GitHub Actions `collect` (매시 7·37분 UTC) | 켜짐. 실제로는 늦거나 빠진다 (켠 뒤 21시간에 2회) |
+| 예약 수집 ② | Supabase pg_cron `it-news-hub-collect` (매시 17·47분 UTC) | 등록됨. Vault 에 `collect_token` 을 넣어야 호출한다 (아래) |
+| CI | GitHub Actions `ci` | 푸시·PR 마다 테스트·타입 검사·웹 빌드 |
 
-넣어 둔 환경 변수 (공개 값만):
+넣어 둔 값:
 
-- Render API: `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable 키), `WEB_ORIGIN`, `WEB_BASE_URL`, `RSSHUB_BASE_URL`, `COLLECT_TOKEN`(비밀값. Render 대시보드 Environment 에서 확인)
+- Render API: `DATABASE_URL`, `COLLECT_TOKEN`(비밀값), `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable 키), `WEB_ORIGIN`, `WEB_BASE_URL`, `RSSHUB_BASE_URL`
 - Render RSSHub: `NODE_ENV=production`, `CACHE_TYPE=memory`
-- GitHub Secrets: `COLLECT_URL`
+- GitHub Secrets: `COLLECT_URL`, `COLLECT_TOKEN`
+- Supabase Vault: `collect_url`
 - Vercel: `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
 
-아직 없는 값 (비밀값이라 사용자가 넣는다): Render API `DATABASE_URL`(DB 비밀번호 포함, 없으면 메모리 저장소), `RESEND_API_KEY`, `MAIL_FROM`, 선택 `GITHUB_API_TOKEN` / GitHub Secret `COLLECT_TOKEN` / Supabase Auth GitHub 공급자(Client ID·Secret), Site URL·Redirect URL.
+아직 없는 값 (비밀값이라 사용자가 넣는다):
 
-배포는 사용자가 한다. 이 문서는 권장 설정만 적는다. 값은 모두 사용자가 정한다.
+- Supabase Vault `collect_token`: SQL 편집기에서 `select vault.create_secret('<COLLECT_TOKEN 과 같은 값>', 'collect_token');`
+- Render API `RESEND_API_KEY`, `MAIL_FROM` (메일 보고), 선택 `GITHUB_API_TOKEN`
+- Supabase Auth GitHub 공급자(Client ID·Secret), Site URL·Redirect URL
 
 ## 1. 백엔드 API·수집기 (Render 무료 웹 서비스)
 
@@ -42,7 +47,7 @@
 
 - 공식 Docker 이미지 `diygod/rsshub` (또는 `ghcr.io/diygod/rsshub`)를 별도 서비스로 띄운다. 수정하지 않는다 (AGPL-3.0).
 - 띄운 주소를 백엔드의 `RSSHUB_BASE_URL` 로 넣는다.
-- Render 무료 플랜의 Docker 이미지 지원과 RSSHub 에 필요한 메모리(무료 512MB 로 충분한지)는 **확인 필요**.
+- Render 무료 플랜에서 Docker 서비스로 떠서 512MB 로 동작하는 것을 2026-12-15 실제 배포로 확인했다 (docs/verification.md). 장기 안정성은 지켜본다.
 - RSSHub 가 꺼져 있거나 실패해도 다른 출처 수집은 계속된다.
 
 ## 3. 웹 (정적 파일)

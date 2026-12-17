@@ -101,6 +101,11 @@ export interface Repo {
   findProjectsUsingPackages(names: string[]): Promise<{ projectId: string; name: string; version: string }[]>;
 
   getCheckResults(projectId: string): Promise<StoredCheckResult[]>;
+  /**
+   * 프로젝트 점검 상태를 한 트랜잭션으로 저장한다 (리뷰 M).
+   * deps 가 있으면 의존성을 바꾸고, rows 를 일괄 upsert 하고, keepKeys("name@version")가 있으면 그 밖의 결과를 지운다.
+   */
+  saveProjectState(projectId: string, state: { deps?: PackageRef[]; rows: StoredCheckResult[]; keepKeys?: string[] }): Promise<void>;
   upsertCheckResult(r: StoredCheckResult): Promise<void>;
   /** keys: "name@version" 목록. 그 밖의 결과 행은 지운다 */
   deleteCheckResultsExcept(projectId: string, keys: string[]): Promise<void>;

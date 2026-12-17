@@ -209,6 +209,41 @@ export class PgRepo implements Repo {
       checkedAt: iso(r.checked_at)!,
     }));
   }
+  async saveProjectState(projectId: string, state: { deps?: PackageRef[]; rows: StoredCheckResult[]; keepKeys?: string[] }) {
+    await this.sql.begin(async (tx) => {
+      if (state.deps) {
+        await tx`delete from dependencies where project_id = ${projectId}`;
+        for (let i = 0; i < state.deps.length; i += 1000) {
+          const chunk = state.deps.slice(i, i + 1000).map((d) => ({ project_id: projectId, name: d.name, version: d.version }));
+          await tx`insert into dependencies ${tx(chunk)} on conflict do nothing`;
+        }
+      }
+      for (let i = 0; i < state.rows.length; i += 500) {
+        const payload = state.rows.slice(i, i + 500).map((r) => ({
+          project_id: r.projectId,
+          package_name: r.packageName,
+          installed_version: r.installedVersion,
+          status: r.status,
+          required_version: r.requiredVersion,
+          result: r.result,
+          checked_at: r.checkedAt,
+        }));
+        await tx`
+          insert into check_results (project_id, package_name, installed_version, status, required_version, result, checked_at)
+          select x.project_id::uuid, x.package_name, x.installed_version, x.status, x.required_version, x.result, x.checked_at
+          from jsonb_to_recordset(${tx.json(payload as any)}::jsonb)
+            as x(project_id text, package_name text, installed_version text, status text, required_version text, result jsonb, checked_at timestamptz)
+          on conflict (project_id, package_name, installed_version) do update set
+            status = excluded.status, required_version = excluded.required_version,
+            result = excluded.result, checked_at = excluded.checked_at`;
+      }
+      if (state.keepKeys) {
+        await tx`delete from check_results where project_id = ${projectId}
+          and not (package_name || '@' || installed_version = any(${tx.array(state.keepKeys)}))`;
+      }
+      await tx`update projects set updated_at = now() where id = ${projectId}`;
+    });
+  }
   async upsertCheckResult(r: StoredCheckResult) {
     await this.sql`
       insert into check_results (project_id, package_name, installed_version, status, required_version, result, checked_at)

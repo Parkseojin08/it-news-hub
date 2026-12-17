@@ -21,14 +21,9 @@ export interface CollectorContext {
   timeoutMs?: number;
 }
 
-/** 수집 중에만 쓰는 값. 저장하지 않는다. */
-export interface CollectedAdvisoryRange {
-  packageName: string;
-  vulnerableRange: string; // GitHub 형식 ">= 1.0.0, < 1.2.3"
-}
 
 export interface CollectorOutput {
-  items: (FeedItem & { transientRanges?: CollectedAdvisoryRange[] })[];
+  items: FeedItem[];
   kev?: KevEntry[];
 }
 
@@ -74,10 +69,10 @@ export function mapGithubAdvisories(list: any[], sourceId: string): CollectorOut
           advisoryId: a.ghsa_id ?? null,
           cveIds: [...cves].sort(),
           packages: [...new Set<string>(vulns.map((v: any) => v.package.name))].sort(),
+          ranges: vulns
+            .filter((v: any) => typeof v.vulnerable_version_range === "string")
+            .map((v: any) => ({ packageName: v.package.name, vulnerableRange: v.vulnerable_version_range })),
         },
-        transientRanges: vulns
-          .filter((v: any) => typeof v.vulnerable_version_range === "string")
-          .map((v: any) => ({ packageName: v.package.name, vulnerableRange: v.vulnerable_version_range })),
       };
     });
 }

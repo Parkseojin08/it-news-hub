@@ -53,7 +53,7 @@ describe("JSON 출처 매핑", () => {
     expect(a.link).toBe("https://github.com/advisories/GHSA-2mw9-3rwf-qwcg");
     expect(a.advisory!.packages).toEqual(["tedious"]);
     expect(a.advisory!.cveIds).toContain("CVE-2026-150442");
-    expect(a.transientRanges).toEqual([{ packageName: "tedious", vulnerableRange: "<= 20.4.0" }]);
+    expect(a.advisory!.ranges).toEqual([{ packageName: "tedious", vulnerableRange: "<= 20.4.0" }]);
     expect(JSON.stringify(a)).not.toContain("description");
   });
 

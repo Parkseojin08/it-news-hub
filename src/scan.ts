@@ -4,6 +4,7 @@ import { fetchNpmInfos, type NpmConfig, defaultNpmConfig } from "./npmRegistry";
 import {
   defaultOsvConfig,
   fixedVersionsFor,
+  isAffectedBy,
   osvGetVulns,
   osvQueryBatch,
   type OsvConfig,
@@ -144,7 +145,16 @@ export async function scanPackages(pkgs: PackageRef[], deps: ScanDeps): Promise<
       r.latest = info.latest;
       r.deprecated = info.deprecated[p.version] ?? null;
       if (r.failureReasons.length === 0) {
-        const rec = recommend(p.version, r.vulns, info);
+        // 권장 후보가 다른 취약점의 영향 범위에 다시 드는지 OSV ranges 로 확인한다
+        const withRanges = r.vulns.map((v) => {
+          const recd = details.get(v.id);
+          return {
+            id: v.id,
+            fixedVersions: v.fixedVersions,
+            affects: recd && !("error" in recd) ? (ver: string) => isAffectedBy(recd, p.name, ver) : undefined,
+          };
+        });
+        const rec = recommend(p.version, withRanges, info);
         r.recommended = rec.recommended;
         r.recommendedKind = rec.recommendedKind;
         r.majorChange = rec.majorChange;

@@ -39,7 +39,8 @@ export const scanLockfileRoute = createRoute({
   responses: {
     200: json(ScanLockfileResponseSchema, "점검 결과. 실제 공격 중 → 심각도 → deprecated → 확인 실패 → 나머지 순"),
     400: err("본문 형식 오류"),
-    422: err("lock 파일이 아님 (package.json 이면 code=package_json)"),
+    422: err("lock 파일이 아님 (package.json 이면 code=package_json, 패키지 수 초과면 code=too_many)"),
+    429: err("요청 제한 초과 (클라이언트별 분당 요청 수 또는 동시 점검 수). Retry-After 헤더 참고"),
   },
 });
 
@@ -49,7 +50,7 @@ export const scanRoute = createRoute({
   tags: ["Scan"],
   description: "브라우저에 저장한 의존성 목록 재점검, 또는 확인 실패 패키지 재시도. 저장하지 않는다.",
   request: { body: { content: { "application/json": { schema: ScanBodySchema } }, required: true } },
-  responses: { 200: json(ScanResponseSchema, "점검 결과"), 400: err("packages 형식 오류") },
+  responses: { 200: json(ScanResponseSchema, "점검 결과"), 400: err("packages 형식 오류"), 429: err("요청 제한 초과 (클라이언트별 분당 요청 수 또는 동시 점검 수). Retry-After 헤더 참고"), },
 });
 
 export const feedRoute = createRoute({
@@ -100,6 +101,7 @@ export const createProjectRoute = createRoute({
     400: err("이름·본문 오류"),
     401: err("로그인 필요"),
     422: err("lock 파일이 아님"),
+    429: err("요청 제한 초과 (클라이언트별 분당 요청 수 또는 동시 점검 수). Retry-After 헤더 참고"),
   },
 });
 
@@ -126,6 +128,7 @@ export const reuploadRoute = createRoute({
     401: err("로그인 필요"),
     404: err("없거나 남의 프로젝트"),
     422: err("lock 파일이 아님"),
+    429: err("요청 제한 초과 (클라이언트별 분당 요청 수 또는 동시 점검 수). Retry-After 헤더 참고"),
   },
 });
 
@@ -146,5 +149,5 @@ export const recheckRoute = createRoute({
   security: bearer,
   description: "저장된 의존성으로 다시 점검 (확인 실패 재시도)",
   request: { params: ProjectIdParamSchema },
-  responses: { 200: json(ProjectSaveResponseSchema.omit({ skipped: true }), "점검 결과"), 401: err("로그인 필요"), 404: err("없거나 남의 프로젝트") },
+  responses: { 200: json(ProjectSaveResponseSchema.omit({ skipped: true }), "점검 결과"), 401: err("로그인 필요"), 404: err("없거나 남의 프로젝트"), 429: err("요청 제한 초과 (클라이언트별 분당 요청 수 또는 동시 점검 수). Retry-After 헤더 참고"), },
 });

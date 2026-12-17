@@ -9,9 +9,14 @@ const iso = (d: Date | string | null): string | null => (d === null ? null : new
 /** PostgreSQL(Supabase) 저장소. 스키마는 migrations/0001_init.sql */
 export class PgRepo implements Repo {
   private sql: postgres.Sql;
-  constructor(databaseUrl: string) {
+  constructor(databaseUrl: string, opts: { max?: number } = {}) {
     // Supabase 연결 풀러(transaction 모드)에서는 prepared statement 를 쓰지 않는다
-    this.sql = postgres(databaseUrl, { prepare: false, max: 5 });
+    this.sql = postgres(databaseUrl, { prepare: false, max: opts.max ?? 5 });
+  }
+
+  /** 테스트와 종료 시 연결을 닫는다 */
+  async close() {
+    await this.sql.end({ timeout: 5 });
   }
 
   /**
@@ -40,14 +45,19 @@ export class PgRepo implements Repo {
         advisory_id: it.advisory?.advisoryId ?? null,
         cve_ids: it.advisory?.cveIds ?? [],
         packages: it.advisory?.packages ?? [],
+        vulnerable_ranges: it.advisory?.ranges ?? [],
+        match_pending: (it.advisory?.packages.length ?? 0) > 0,
       }));
       const rows = await this.sql`
-        insert into advisories (source_id, title, link, published_at, advisory_id, cve_ids, packages)
+        insert into advisories (source_id, title, link, published_at, advisory_id, cve_ids, packages, vulnerable_ranges, match_pending)
         select x.source_id, x.title, x.link, x.published_at, x.advisory_id,
                coalesce(array(select jsonb_array_elements_text(x.cve_ids)), '{}'),
-               coalesce(array(select jsonb_array_elements_text(x.packages)), '{}')
+               coalesce(array(select jsonb_array_elements_text(x.packages)), '{}'),
+               coalesce(x.vulnerable_ranges, '[]'::jsonb),
+               coalesce(x.match_pending, false)
         from jsonb_to_recordset(${this.sql.json(payload as any)}::jsonb)
-          as x(source_id text, title text, link text, published_at timestamptz, advisory_id text, cve_ids jsonb, packages jsonb)
+          as x(source_id text, title text, link text, published_at timestamptz, advisory_id text, cve_ids jsonb, packages jsonb,
+               vulnerable_ranges jsonb, match_pending boolean)
         on conflict (link) do nothing
         returning id, link, collected_at`;
       const map = new Map(chunk.map((c) => [c.link, c]));
@@ -214,6 +224,21 @@ export class PgRepo implements Repo {
 
   async markAdvisoryMatch(feedItemId: number, projectId: string) {
     await this.sql`insert into advisory_matches (advisory_id, project_id) values (${feedItemId}, ${projectId}) on conflict do nothing`;
+  }
+  async listPendingAdvisoryMatches(limit: number) {
+    const rows = await this.sql`
+      select id, advisory_id, packages, vulnerable_ranges, match_attempts from advisories
+      where match_pending order by id limit ${limit}`;
+    return rows.map((r: any) => ({
+      id: Number(r.id),
+      advisoryId: r.advisory_id,
+      packages: r.packages ?? [],
+      ranges: Array.isArray(r.vulnerable_ranges) ? r.vulnerable_ranges : [],
+      attempts: r.match_attempts,
+    }));
+  }
+  async finishAdvisoryMatch(id: number, done: boolean) {
+    await this.sql`update advisories set match_attempts = match_attempts + 1, match_pending = ${!done} where id = ${id}`;
   }
   async listAdvisoryMatches(userId: string) {
     const rows = await this.sql`select m.advisory_id from advisory_matches m join projects p on p.id = m.project_id where p.user_id = ${userId}`;

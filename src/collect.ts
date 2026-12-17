@@ -2,7 +2,7 @@ import sourcesConfig from "../config/sources.json";
 import { runCollector, type CollectorContext, type SourceConfig } from "./collectors";
 import type { Repo, SourceStatus } from "./db/repo";
 import type { FetchLike } from "./http";
-import { matchNewAdvisories } from "./projects";
+import { matchPendingAdvisories } from "./projects";
 import type { MailAdapter, ReportPolicy } from "./report/interfaces";
 import { sendPendingReports, type SendSummary } from "./report/reporter";
 
@@ -29,7 +29,7 @@ export interface SourceRunResult {
 export interface CollectSummary {
   startedAt: string;
   sources: SourceRunResult[];
-  matching: { matched: number; reportsCreated: number; recomputed: number } | { error: string };
+  matching: { matched: number; reportsCreated: number; recomputed: number; pending: number; givenUp: number } | { error: string };
   reports: SendSummary | { error: string };
 }
 
@@ -54,7 +54,6 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
   };
   const statuses = await deps.repo.getSourceStatuses();
   const results: SourceRunResult[] = [];
-  const newAdvisories: { id: number; packages: string[]; ranges: { packageName: string; vulnerableRange: string }[] }[] = [];
 
   for (const src of sources) {
     const forced = deps.only?.includes(src.id);
@@ -67,12 +66,8 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
     try {
       const out = await runCollector(src, ctx);
       if (out.kev) await deps.repo.replaceKev(out.kev);
-      const inserted = await deps.repo.insertFeedItems(out.items.map(({ transientRanges, ...it }) => it));
-      for (const s of inserted) {
-        if (s.type !== "advisory" || !s.advisory?.packages.length) continue;
-        const orig = out.items.find((o) => o.advisory?.advisoryId === s.advisory?.advisoryId && o.title === s.title);
-        newAdvisories.push({ id: s.id, packages: s.advisory.packages, ranges: orig?.transientRanges ?? [] });
-      }
+      // 패키지가 있는 새 권고는 저장할 때 "대조 대기"가 된다 (matchPendingAdvisories)
+      const inserted = await deps.repo.insertFeedItems(out.items);
       await deps.repo.recordSourceAttempt(src.id, at, null);
       results.push({ sourceId: src.id, status: "ok", inserted: inserted.length });
     } catch (e) {
@@ -88,7 +83,7 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
 
   let matching: CollectSummary["matching"];
   try {
-    matching = await matchNewAdvisories(deps.repo, newAdvisories, { fetch: deps.fetch }, now.toISOString());
+    matching = await matchPendingAdvisories(deps.repo, { fetch: deps.fetch }, now.toISOString());
   } catch (e) {
     matching = { error: (e as Error).message };
   }

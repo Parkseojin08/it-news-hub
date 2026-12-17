@@ -79,7 +79,7 @@ describe("새 권고 대조와 보고 (T-23, T-24)", () => {
   test("해당 표시, 점검 재계산, 보고 기록 1건 (같은 내용은 다시 안 만듦)", async () => {
     const { repo, p, fetch } = await setup();
     const s = await runCollection({ repo, fetch, env: {}, sources: SRC });
-    expect(s.matching).toEqual({ matched: 1, reportsCreated: 1, recomputed: 1 });
+    expect(s.matching).toEqual({ matched: 1, reportsCreated: 1, recomputed: 1, pending: 0, givenUp: 0 });
     const mine = await repo.listAdvisoryMatches("u1");
     const advA = repo.feed.find((f) => f.advisory?.advisoryId === "GHSA-new")!;
     const advB = repo.feed.find((f) => f.advisory?.advisoryId === "GHSA-other")!;

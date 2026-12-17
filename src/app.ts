@@ -11,6 +11,7 @@ import type { FetchLike } from "./http";
 import { parseLockfile, validatePackageList } from "./lockfile";
 import { saveProjectLock } from "./projects";
 import type { MailAdapter, ReportPolicy } from "./report/interfaces";
+import { clientKey, RateLimiter, Semaphore } from "./rateLimit";
 import { scanPackages } from "./scan";
 import * as R from "./api/routes";
 
@@ -55,6 +56,35 @@ export function createApp(deps: AppDeps) {
       c.set("user", await deps.authenticate(h.slice(7)).catch(() => null));
     }
     await next();
+  });
+
+  // ── 점검 경로 보호 (H-2): 클라이언트별 분당 요청 수 + 서버 전체 동시 점검 수 ──
+  const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
+  const scanLimiter = new RateLimiter({ limit: num(deps.env.SCAN_RATE_PER_MIN, 10), windowMs: 60_000 });
+  const scanSlots = new Semaphore(num(deps.env.SCAN_MAX_CONCURRENT, 2), num(deps.env.SCAN_MAX_QUEUE, 10));
+  const isScanRequest = (method: string, path: string) =>
+    (method === "POST" && (path === "/api/scan" || path === "/api/scan/lockfile" || path === "/api/projects")) ||
+    (method === "PUT" && /^\/api\/projects\/[^/]+\/lockfile$/.test(path)) ||
+    (method === "POST" && /^\/api\/projects\/[^/]+\/recheck$/.test(path));
+  app.use("/api/*", async (c, next) => {
+    if (!isScanRequest(c.req.method, c.req.path)) return next();
+    const user = c.get("user");
+    const key = user ? `user:${user.id}` : `ip:${clientKey(c.req.raw.headers)}`;
+    const retryAfter = scanLimiter.check(key);
+    if (retryAfter !== null) {
+      c.header("Retry-After", String(retryAfter));
+      return c.json({ error: `요청이 너무 많습니다. ${retryAfter}초 뒤에 다시 시도해 주세요` }, 429);
+    }
+    const release = await scanSlots.acquire();
+    if (!release) {
+      c.header("Retry-After", "30");
+      return c.json({ error: "점검 요청이 몰려 있습니다. 잠시 뒤에 다시 시도해 주세요" }, 429);
+    }
+    try {
+      await next();
+    } finally {
+      release();
+    }
   });
 
   const scanDeps = { fetch: deps.fetch, kevLookup: (c: string[]) => deps.repo.kevLookup(c) };

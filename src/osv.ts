@@ -1,3 +1,4 @@
+import semver from "semver";
 import { fetchWithTimeout, HttpError, mapLimit, type FetchLike } from "./http";
 import type { PackageRef } from "./types";
 
@@ -136,4 +137,44 @@ export function fixedVersionsFor(vuln: OsvVulnRecord, pkgName: string): string[]
     }
   }
   return [...out];
+}
+
+/** OSV 버전 비교용: "0" 은 가장 낮은 버전으로 본다 */
+function cmp(a: string, b: string): number {
+  if (a === b) return 0;
+  if (a === "0") return -1;
+  if (b === "0") return 1;
+  return semver.compare(a, b);
+}
+
+/**
+ * 이 npm 패키지 버전이 취약점의 영향 범위에 드는지 (OSV 스키마의 SEMVER/ECOSYSTEM range 평가 규칙).
+ * 이벤트를 버전순으로 훑으며 introduced 에서 켜고 fixed 에서 끄고, last_affected 는 그 버전까지 포함한다.
+ * affected[].versions 목록에 있으면 그대로 해당으로 본다.
+ */
+export function isAffectedBy(vuln: OsvVulnRecord, pkgName: string, version: string): boolean {
+  if (!semver.valid(version)) return false;
+  for (const a of vuln.affected ?? []) {
+    if (a.package?.ecosystem !== "npm" || a.package?.name !== pkgName) continue;
+    if ((a.versions ?? []).includes(version)) return true;
+    for (const r of a.ranges ?? []) {
+      if (r.type !== "SEMVER" && r.type !== "ECOSYSTEM") continue;
+      const evs = (r.events ?? [])
+        .map((e) => {
+          const [kind, v] = Object.entries(e)[0] ?? [];
+          return kind && typeof v === "string" && (v === "0" || semver.valid(v)) ? { kind, v } : null;
+        })
+        .filter((e): e is { kind: string; v: string } => e !== null)
+        .sort((x, y) => cmp(x.v, y.v));
+      let affected = false;
+      for (const e of evs) {
+        const c = cmp(version, e.v);
+        if (e.kind === "introduced" && c >= 0) affected = true;
+        else if (e.kind === "fixed" && c >= 0) affected = false;
+        else if (e.kind === "last_affected" && c > 0) affected = false;
+      }
+      if (affected) return true;
+    }
+  }
+  return false;
 }

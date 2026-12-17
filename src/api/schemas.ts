@@ -1,4 +1,5 @@
 import { z } from "@hono/zod-openapi";
+import { MAX_PACKAGES } from "../lockfile";
 
 // OpenAPI 문서와 요청 검증에 함께 쓰는 스키마.
 // RSSHub lib/api 처럼 라우트마다 createRoute 로 정의하고 /api/openapi.json 으로 문서를 만든다.
@@ -6,7 +7,7 @@ import { z } from "@hono/zod-openapi";
 export const ErrorSchema = z
   .object({
     error: z.string().openapi({ example: "로그인이 필요합니다" }),
-    code: z.enum(["not_json", "package_json", "not_lockfile"]).optional().openapi({ description: "lock 파일 거부 이유 (422)" }),
+    code: z.enum(["not_json", "package_json", "not_lockfile", "too_many"]).optional().openapi({ description: "lock 파일 거부 이유 (422)" }),
   })
   .openapi("Error");
 
@@ -57,7 +58,7 @@ export const ScanLockfileResponseSchema = z
   .openapi("ScanLockfileResponse");
 
 export const ScanBodySchema = z
-  .object({ packages: z.array(PackageRefSchema).max(20000).openapi({ description: "정확한 semver 버전만" }) })
+  .object({ packages: z.array(PackageRefSchema).max(MAX_PACKAGES).openapi({ description: "정확한 semver 버전만" }) })
   .openapi("ScanBody");
 
 export const ScanResponseSchema = z.object({ results: z.array(PackageResultSchema) }).openapi("ScanResponse");

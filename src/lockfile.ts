@@ -3,7 +3,13 @@ import type { PackageRef } from "./types";
 
 export type LockParseResult =
   | { ok: true; lockfileVersion: number; packages: PackageRef[]; skipped: PackageRef[] }
-  | { ok: false; code: "not_json" | "package_json" | "not_lockfile"; message: string };
+  | { ok: false; code: "not_json" | "package_json" | "not_lockfile" | "too_many"; message: string };
+
+/**
+ * 한 번에 점검하는 패키지 수 상한 (H-3). 점검 하나가 패키지마다 외부 조회를 일으키므로
+ * lock 파일 업로드와 목록 재점검 모두 같은 상한을 쓴다. 큰 모노레포 lock 도 보통 수천 개다.
+ */
+export const MAX_PACKAGES = 10000;
 
 const MSG_NOT_LOCK =
   "package-lock.json 형식이 아닙니다. 프로젝트 루트의 package-lock.json 파일을 올려 주세요 (npm install 로 생성됩니다).";
@@ -73,6 +79,14 @@ export function parseLockfile(text: string): LockParseResult {
     return { ok: false, code: "not_lockfile", message: MSG_NOT_LOCK };
   }
 
+  if (found.size > MAX_PACKAGES) {
+    return {
+      ok: false,
+      code: "too_many",
+      message: `패키지가 너무 많습니다 (${found.size}개). 한 번에 ${MAX_PACKAGES}개까지 점검합니다.`,
+    };
+  }
+
   const sort = (a: PackageRef, b: PackageRef) =>
     a.name === b.name ? semver.compare(a.version, b.version) : a.name < b.name ? -1 : 1;
   return {
@@ -85,7 +99,7 @@ export function parseLockfile(text: string): LockParseResult {
 
 /** 클라이언트가 보낸 의존성 목록(재점검용) 검증 */
 export function validatePackageList(input: unknown): PackageRef[] | null {
-  if (!Array.isArray(input) || input.length > 20000) return null;
+  if (!Array.isArray(input) || input.length > MAX_PACKAGES) return null;
   const out: PackageRef[] = [];
   for (const p of input) {
     if (!p || typeof p.name !== "string" || !isExactRegistryVersion(p.version)) return null;

@@ -7,6 +7,11 @@ export interface PackageRef {
   version: string;
 }
 
+export interface AdvisoryRange {
+  packageName: string;
+  vulnerableRange: string;
+}
+
 export interface FeedItem {
   title: string;
   link: string;
@@ -18,6 +23,8 @@ export interface FeedItem {
     advisoryId: string | null; // GHSA-..., KEV 는 CVE
     cveIds: string[];
     packages: string[]; // npm 패키지 이름
+    /** GitHub 권고의 영향 범위 (">= 1.0.0, < 1.2.3"). 회원 프로젝트 대조 재시도에 쓴다 (D-21) */
+    ranges?: AdvisoryRange[];
   };
 }
 

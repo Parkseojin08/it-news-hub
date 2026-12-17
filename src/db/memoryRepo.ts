@@ -20,6 +20,8 @@ export class MemoryRepo implements Repo {
   deps = new Map<string, PackageRef[]>();
   results = new Map<string, StoredCheckResult>();
   matches = new Set<string>();
+  /** 권고 id → 대조 대기 상태 */
+  pendingMatch = new Map<number, { pending: boolean; attempts: number }>();
   reports: ReportRecord[] = [];
   /** 쓰기 호출 기록 (비회원 데이터 미저장 테스트용) */
   writes: string[] = [];
@@ -39,6 +41,7 @@ export class MemoryRepo implements Repo {
       existing.add(link);
       const s: StoredFeedItem = { ...it, link, id: this.seq++, collectedAt: this.now() };
       this.feed.push(s);
+      if (s.type === "advisory" && (s.advisory?.packages.length ?? 0) > 0) this.pendingMatch.set(s.id, { pending: true, attempts: 0 });
       out.push(s);
     }
     return out;
@@ -126,6 +129,24 @@ export class MemoryRepo implements Repo {
   async markAdvisoryMatch(feedItemId: number, projectId: string) {
     this.writes.push("markAdvisoryMatch");
     this.matches.add(`${feedItemId}|${projectId}`);
+  }
+  async listPendingAdvisoryMatches(limit: number) {
+    return this.feed
+      .filter((f) => this.pendingMatch.get(f.id)?.pending)
+      .sort((a, b) => a.id - b.id)
+      .slice(0, limit)
+      .map((f) => ({
+        id: f.id,
+        advisoryId: f.advisory?.advisoryId ?? null,
+        packages: f.advisory?.packages ?? [],
+        ranges: f.advisory?.ranges ?? [],
+        attempts: this.pendingMatch.get(f.id)!.attempts,
+      }));
+  }
+  async finishAdvisoryMatch(id: number, done: boolean) {
+    this.writes.push("finishAdvisoryMatch");
+    const cur = this.pendingMatch.get(id) ?? { pending: true, attempts: 0 };
+    this.pendingMatch.set(id, { pending: !done, attempts: cur.attempts + 1 });
   }
   async listAdvisoryMatches(userId: string) {
     const mine = new Set((await this.listProjects(userId)).map((p) => p.id));

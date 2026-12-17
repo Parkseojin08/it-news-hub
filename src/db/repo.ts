@@ -1,4 +1,4 @@
-import type { FeedItem, KevEntry, PackageRef, PackageResult, ResultStatus } from "../types";
+import type { FeedItem, KevEntry, PackageRef, PackageResult, ResultStatus, AdvisoryRange } from "../types";
 
 export interface StoredFeedItem extends FeedItem {
   id: number;
@@ -65,6 +65,15 @@ export interface ReportRecord {
   sentAt: string | null;
 }
 
+/** 회원 프로젝트와 대조를 기다리는 권고 (H-5). 대조가 확인될 때까지 수집마다 다시 시도한다 */
+export interface PendingAdvisory {
+  id: number;
+  advisoryId: string | null;
+  packages: string[];
+  ranges: AdvisoryRange[];
+  attempts: number;
+}
+
 export interface Repo {
   // 피드
   /** 링크가 이미 있으면 저장하지 않는다. 새로 저장된 항목만 돌려준다. */
@@ -98,6 +107,10 @@ export interface Repo {
 
   /** 권고-프로젝트 해당 표시 */
   markAdvisoryMatch(feedItemId: number, projectId: string): Promise<void>;
+  /** 대조 대기 권고 (오래된 것부터) */
+  listPendingAdvisoryMatches(limit: number): Promise<PendingAdvisory[]>;
+  /** 대조 시도 1회 기록. done 이면 대기에서 뺀다 */
+  finishAdvisoryMatch(id: number, done: boolean): Promise<void>;
   listAdvisoryMatches(userId: string): Promise<Set<number>>;
 
   // 보고 기록

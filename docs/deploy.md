@@ -11,12 +11,12 @@
 | DB | Supabase `it-news-hub` (ap-northeast-2) | 마이그레이션 0001~0004 적용. API 가 `DATABASE_URL` 로 접속 |
 | RSSHub | Render `it-news-hub-rsshub` (무료 Docker, 싱가포르) https://it-news-hub-rsshub.onrender.com | live. 공식 이미지를 다이제스트로 고정 (`rsshub/Dockerfile`) |
 | 예약 수집 ① | GitHub Actions `collect` (매시 7·37분 UTC) | 켜짐. 실제로는 늦거나 빠진다 (켠 뒤 21시간에 2회) |
-| 예약 수집 ② | Supabase pg_cron `it-news-hub-collect` (매시 17·47분 UTC) | 동작. Vault `collect_token` 등록, 2026-12-17 호출 200 확인. 토큰이 없는 호출이라 GitHub Advisory 는 건너뛴다 (D-36) |
+| 예약 수집 ② | Supabase pg_cron `it-news-hub-collect` (매시 17·47분 UTC) | 동작. Vault `collect_token` 등록, 2026-12-17 호출 200 확인. 2026-12-17 Render 에 `GITHUB_API_TOKEN`(권한 없는 fine-grained 토큰)을 넣어 이 경로에서도 GitHub Advisory 를 받는다 |
 | CI | GitHub Actions `ci` | 푸시·PR 마다 서버 테스트·타입 검사, 웹 린트·테스트·빌드 |
 
 넣어 둔 값:
 
-- Render API: `DATABASE_URL`, `COLLECT_TOKEN`(비밀값), `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable 키), `WEB_ORIGIN`, `WEB_BASE_URL`, `RSSHUB_BASE_URL`
+- Render API: `DATABASE_URL`, `COLLECT_TOKEN`, `GITHUB_API_TOKEN`(비밀값), `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable 키), `WEB_ORIGIN`, `WEB_BASE_URL`, `RSSHUB_BASE_URL`
 - Render RSSHub: `NODE_ENV=production`, `CACHE_TYPE=memory`
 - GitHub Secrets: `COLLECT_URL`, `COLLECT_TOKEN`
 - Supabase Vault: `collect_url`, `collect_token`
@@ -24,7 +24,7 @@
 
 아직 없는 값 (비밀값이라 사용자가 넣는다):
 
-- Render API `RESEND_API_KEY`, `MAIL_FROM` (메일 보고), 선택 `GITHUB_API_TOKEN`
+- Render API `RESEND_API_KEY`, `MAIL_FROM` (메일 보고). `GITHUB_API_TOKEN` 은 만료일(발급 후 약 1년)에 다시 발급해 바꾼다
 - Supabase Auth GitHub 공급자(Client ID·Secret), Site URL·Redirect URL
 
 ## 1. 백엔드 API·수집기 (Render 무료 웹 서비스)

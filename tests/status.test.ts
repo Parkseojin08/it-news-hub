@@ -78,7 +78,7 @@ describe("새 권고 대조와 보고 (T-23, T-24)", () => {
 
   test("해당 표시, 점검 재계산, 보고 기록 1건 (같은 내용은 다시 안 만듦)", async () => {
     const { repo, p, fetch } = await setup();
-    const s = await runCollection({ repo, fetch, env: {}, sources: SRC });
+    const s = await runCollection({ repo, fetch, env: { GITHUB_API_TOKEN: "t" }, sources: SRC });
     expect(s.matching).toEqual({ matched: 1, reportsCreated: 1, recomputed: 1, pending: 0, givenUp: 0 });
     const mine = await repo.listAdvisoryMatches("u1");
     const advA = repo.feed.find((f) => f.advisory?.advisoryId === "GHSA-new")!;
@@ -94,7 +94,7 @@ describe("새 권고 대조와 보고 (T-23, T-24)", () => {
 
   test("발송 실패 → 다음 수집 때 한 번 더 → 그 뒤로는 시도하지 않음. 성공한 것은 다시 보내지 않음", async () => {
     const { repo, fetch } = await setup();
-    await runCollection({ repo, fetch, env: {}, sources: SRC });
+    await runCollection({ repo, fetch, env: { GITHUB_API_TOKEN: "t" }, sources: SRC });
     const policy: ReportPolicy = {
       plan: (records) => records.map((r) => ({ recordIds: [r.id], message: { to: r.toEmail!, subject: "s", text: "t" } })),
     };

@@ -25,7 +25,7 @@ export interface CollectDeps {
 
 export interface SourceRunResult {
   sourceId: string;
-  status: "ok" | "failed" | "skipped_not_due";
+  status: "ok" | "failed" | "skipped_not_due" | "skipped_no_token";
   inserted?: number;
   error?: string;
 }
@@ -82,6 +82,12 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
     if (deps.only && !forced) continue;
     if (!forced && !isDue(src, statuses.get(src.id), now, tolerance)) {
       results.push({ sourceId: src.id, status: "skipped_not_due" });
+      continue;
+    }
+    // GitHub Advisory 는 토큰 없이 부르면 Render 공용 IP 의 비인증 한도로 403 이 난다.
+    // 토큰이 없는 호출(Supabase 예약기)에서는 실패로 남기지 않고 건너뛴다. 토큰이 오는 GitHub Actions 호출에서 받는다 (D-36)
+    if (src.kind === "github_advisory" && !deps.env.GITHUB_API_TOKEN) {
+      results.push({ sourceId: src.id, status: "skipped_no_token" });
       continue;
     }
     const at = new Date().toISOString();

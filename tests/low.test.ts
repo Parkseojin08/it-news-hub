@@ -171,3 +171,24 @@ describe("입력 해석 세부", () => {
     expect(c.classify({ title: "The DOM of my garden" })).toEqual(["other"]);
   });
 });
+
+describe("토큰 없는 수집 호출", () => {
+  test("GitHub Advisory 는 건너뛰고 실패로 남기지 않는다. 토큰이 있으면 조회한다", async () => {
+    const { runCollection } = await import("../src/collect");
+    const src: SourceConfig = { id: "gh", name: "GH", type: "advisory", official: true, kind: "github_advisory", url: "https://api.github.com/advisories?ecosystem=npm", intervalMinutes: 30 };
+    let calls = 0;
+    const f = mockFetch((url) => {
+      if (!url.startsWith("https://api.github.com/")) return undefined;
+      calls++;
+      return json([]);
+    });
+    const repo = new MemoryRepo();
+    const s1 = await runCollection({ repo, fetch: f, env: {}, sources: [src] });
+    expect(s1.sources[0]!.status).toBe("skipped_no_token");
+    expect(calls).toBe(0);
+    expect(repo.sources.get("gh")).toBeUndefined();
+    const s2 = await runCollection({ repo, fetch: f, env: { GITHUB_API_TOKEN: "t" }, sources: [src] });
+    expect(s2.sources[0]!.status).toBe("ok");
+    expect(calls).toBe(1);
+  });
+});

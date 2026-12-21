@@ -6,6 +6,8 @@ import { useReveal } from "./motion";
 interface Props {
   results: PackageResult[];
   statusOf?: (r: PackageResult) => string | undefined;
+  /** 레포 프로젝트 전체 보기: 이 버전이 들어 있는 lock 파일을 이름 아래에 보여 준다 */
+  showSources?: boolean;
 }
 
 function recommendText(r: PackageResult): string {
@@ -24,7 +26,7 @@ function recommendText(r: PackageResult): string {
   }
 }
 
-export function ScanTable({ results, statusOf }: Props) {
+export function ScanTable({ results, statusOf, showSources }: Props) {
   const qid = useId();
   const [q, setQ] = useState("");
   const [onlyIssues, setOnlyIssues] = useState(false);
@@ -78,6 +80,7 @@ export function ScanTable({ results, statusOf }: Props) {
                         <code>{r.name}</code> <span className="ver">{r.version}</span>
                       </span>
                     )}
+                    {showSources && r.sources?.length ? <span className="srcs">{r.sources.join(" · ")}</span> : null}
                   </td>
                   <td data-l="상태">
                     <span className={`badge b-${s}`}>{STATE_LABEL[s]}</span>

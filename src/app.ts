@@ -513,19 +513,19 @@ export function createApp(deps: AppDeps) {
     if (!github) return noGithub(c);
     const user = requireUser(c)!;
     const body = c.req.valid("json");
-    if (!isLockPath(body.path)) return send(c, { error: "점검할 수 있는 lock 파일 경로가 아닙니다 (package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, bun.lock)" }, 400);
+    const paths = [...new Set(body.paths)].sort();
+    const bad = paths.find((p) => !isLockPath(p));
+    if (bad !== undefined) {
+      return send(c, { error: `점검할 수 있는 lock 파일 경로가 아닙니다: ${bad.slice(0, 100)} (package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, bun.lock)` }, 400);
+    }
     if (!(await ownsInstallation(user.id, body.installationId))) return send(c, { error: "연결하지 않은 GitHub 설치입니다" }, 403);
-    let repoInfo, meta, text;
+    let repoInfo;
     try {
       repoInfo = await github.getRepo(body.installationId, body.repoId);
-      meta = await github.lockSha(body.installationId, repoInfo.id, body.path, repoInfo.defaultBranch);
-      text = await github.lockText(body.installationId, repoInfo.id, body.path, repoInfo.defaultBranch, meta.size);
     } catch (e) {
       const status = e instanceof GitHubError ? e.status : (e as { status?: number }).status;
-      return send(c, { error: githubErrorMessage(e) }, status === 404 ? 404 : status === 413 ? 400 : 502);
+      return send(c, { error: githubErrorMessage(e) }, status === 404 ? 404 : 502);
     }
-    const parsed = parseLockfile(text);
-    if (!parsed.ok) return send(c, { error: parsed.message, code: parsed.code }, 422);
     const name = (body.name?.trim() || repoInfo.fullName.split("/")[1] || repoInfo.fullName).slice(0, 100);
     const created = await deps.repo.createProject({ userId: user.id, name, notifyEmail: user.email });
     try {
@@ -534,12 +534,18 @@ export function createApp(deps: AppDeps) {
         repoId: repoInfo.id,
         fullName: repoInfo.fullName,
         branch: repoInfo.defaultBranch,
-        path: body.path,
+        paths,
       });
-      const out = await saveProjectLock(deps.repo, created, parsed.packages, { fetch: deps.fetch }, { reupload: false });
-      await deps.repo.recordRepoSync(created.id, { sha: meta.sha, at: new Date().toISOString(), error: null });
+      const linked = (await deps.repo.getProject(created.id))!;
+      const outcome = await syncProjectRepo({ repo: deps.repo, github, fetch: deps.fetch }, linked, { force: true });
+      if (outcome.kind !== "updated") {
+        // 고른 lock 파일을 하나도 읽지 못했으면 빈 프로젝트를 남기지 않는다
+        await deps.repo.deleteProject(created.id).catch(() => {});
+        const error = outcome.kind === "error" ? outcome.error : "다른 요청이 이 프로젝트를 처리 중입니다";
+        return send(c, { error }, 422);
+      }
       const project = await deps.repo.getProject(created.id);
-      return send(c, { project, ...out, skipped: parsed.skipped }, 201);
+      return send(c, { project, ...outcome.out, skipped: outcome.skipped }, 201);
     } catch (e) {
       await deps.repo.deleteProject(created.id).catch(() => {});
       throw e;

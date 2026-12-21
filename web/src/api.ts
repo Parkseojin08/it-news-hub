@@ -76,7 +76,7 @@ export const api = {
   githubRepos: () => call<{ repos: GithubRepo[]; failed: string[] }>("/api/github/repos"),
   githubLockfiles: (installationId: number, repoId: number) =>
     call<{ repo: GithubRepo; folders: PackageFolder[]; truncated: boolean }>(`/api/github/lockfiles?installationId=${installationId}&repoId=${repoId}`),
-  createFromRepo: (body: { installationId: number; repoId: number; path: string; name?: string }) =>
+  createFromRepo: (body: { installationId: number; repoId: number; paths: string[]; name?: string }) =>
     call<ProjectSaveResponse>("/api/projects/from-repo", { method: "POST", body: JSON.stringify(body) }),
   syncProject: (id: string) =>
     call<{ project: ProjectSummary; outcome: "updated" | "unchanged" | "busy" | "error"; error: string | null }>(`/api/projects/${id}/sync`, { method: "POST" }),

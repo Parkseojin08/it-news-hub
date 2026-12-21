@@ -10,7 +10,7 @@ import {
   type OsvConfig,
   type OsvVulnRecord,
 } from "./osv";
-import { fitsRanges } from "./placement";
+import { fitsBySource, fitsRanges } from "./placement";
 import { recommend } from "./recommend";
 import { sortResults } from "./sort";
 import type { PackageRef, PackageResult, VulnSummary } from "./types";
@@ -82,6 +82,8 @@ function emptyResult(p: PackageRef): PackageResult {
     noFixVulnIds: [],
     via: p.via ?? null,
     fitsParents: null,
+    ...(p.sources ? { sources: p.sources } : {}),
+    ...(p.viaBySource ? { viaBySource: p.viaBySource } : {}),
   };
 }
 
@@ -164,6 +166,7 @@ export async function scanPackages(pkgs: PackageRef[], deps: ScanDeps): Promise<
         r.majorChange = rec.majorChange;
         r.noFixVulnIds = rec.noFixVulnIds;
         r.fitsParents = r.via ? fitsRanges(r.recommended, r.via.ranges) : null;
+        if (r.viaBySource) r.fitsBySource = fitsBySource(r.recommended, r.viaBySource);
       }
     }
 

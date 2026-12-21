@@ -28,16 +28,33 @@ export interface SourceStatus {
   lastError: string | null;
 }
 
-/** 프로젝트에 연결된 GitHub 레포. lock 파일 내용은 저장하지 않고 위치와 마지막으로 읽은 blob sha 만 둔다 */
+/** 레포 프로젝트에 묶인 lock 파일 하나의 상태 (내용은 저장하지 않는다) */
+export interface LockFileState {
+  path: string;
+  format: string | null;
+  /** 마지막으로 읽은 blob sha */
+  sha: string | null;
+  /** 이 파일의 패키지 수 */
+  packages: number | null;
+  error: string | null;
+}
+
+/** 프로젝트에 연결된 GitHub 레포. 레포 하나 = 프로젝트 하나, 그 안의 lock 파일 여러 개 */
 export interface ProjectRepoLink {
   installationId: number | null; // App 설치가 해제되면 null (동기화 멈춤)
   repoId: number;
   fullName: string;
   branch: string;
-  path: string;
-  sha: string | null;
+  files: LockFileState[];
   syncedAt: string | null;
   error: string | null;
+}
+export interface ProjectRepoInput {
+  installationId: number;
+  repoId: number;
+  fullName: string;
+  branch: string;
+  paths: string[];
 }
 
 export interface Project {
@@ -131,9 +148,9 @@ export interface Repo {
   /** App 설치 해제 (웹훅): 확인 기록을 지우고 연결된 프로젝트의 동기화를 멈춘다 */
   removeGithubInstallation(installationId: number, reason: string): Promise<void>;
   /** 레포 연결·해제 (null 이면 해제) */
-  setProjectRepo(projectId: string, link: Omit<ProjectRepoLink, "sha" | "syncedAt" | "error"> | null): Promise<void>;
-  /** 동기화 결과 기록. sha 를 주지 않으면 그대로 둔다 */
-  recordRepoSync(projectId: string, r: { sha?: string; at: string; error: string | null }): Promise<void>;
+  setProjectRepo(projectId: string, link: ProjectRepoInput | null): Promise<void>;
+  /** 동기화 결과 기록. files 를 주지 않으면 파일 상태는 그대로 둔다 */
+  recordRepoSync(projectId: string, r: { at: string; error: string | null; files?: LockFileState[] }): Promise<void>;
   /** 동기화할 연결 프로젝트 (오래 확인하지 않은 것부터). 레포를 주면 그 레포만 */
   listLinkedProjects(q: { limit: number; installationId?: number; repoId?: number }): Promise<Project[]>;
   getDependencies(projectId: string): Promise<PackageRef[]>;

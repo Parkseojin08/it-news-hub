@@ -44,6 +44,11 @@ export interface PackageResult {
   via?: Placement | null;
   /** 권장 버전이 상위 패키지 범위에 모두 듦 (npm update 로 충분) */
   fitsParents?: boolean | null;
+  /** 이 버전이 들어 있는 lock 파일 경로들 (레포 프로젝트) */
+  sources?: string[];
+  /** lock 파일별 위치·범위 판단 (고치는 명령어를 그 파일 폴더 기준으로) */
+  viaBySource?: Record<string, Placement>;
+  fitsBySource?: Record<string, boolean | null>;
 }
 export interface FeedItem {
   id: number;
@@ -65,14 +70,22 @@ export interface SourceInfo {
   lastError: string | null;
 }
 
+export interface LockFileState {
+  path: string;
+  format: string | null;
+  sha: string | null;
+  /** 이 파일의 패키지 수 */
+  packages: number | null;
+  error: string | null;
+}
+/** 레포 하나 = 프로젝트 하나, 그 안의 lock 파일 여러 개 */
 export interface ProjectRepo {
   /** App 설치가 해제되면 null (동기화 멈춤) */
   installationId: number | null;
   repoId: number;
   fullName: string;
   branch: string;
-  path: string;
-  sha: string | null;
+  files: LockFileState[];
   syncedAt: string | null;
   error: string | null;
 }
@@ -94,7 +107,7 @@ export type PackageFileKind = "npm" | "yarn" | "pnpm" | "bun" | "bun-binary" | "
 export interface PackageFolder {
   /** 레포 안 폴더 ("" = 루트) */
   dir: string;
-  files: { path: string; name: string; kind: PackageFileKind; supported: boolean }[];
+  files: { path: string; name: string; kind: PackageFileKind; supported: boolean; suggested: boolean }[];
 }
 
 export interface ProjectSummary {

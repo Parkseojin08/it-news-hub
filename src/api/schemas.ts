@@ -66,6 +66,9 @@ export const PackageResultSchema = z
     noFixVulnIds: z.array(z.string()),
     via: PlacementSchema.nullable().optional().openapi({ description: "lock 위치. 모르면 null (lockfileVersion 1, 예전 저장 결과)" }),
     fitsParents: z.boolean().nullable().optional().openapi({ description: "권장 버전이 상위 패키지 범위에 모두 듦 (npm update 로 충분)" }),
+    sources: z.array(z.string()).optional().openapi({ description: "이 버전이 들어 있는 lock 파일 경로들 (레포 프로젝트)" }),
+    viaBySource: z.record(z.string(), PlacementSchema).optional().openapi({ description: "lock 파일별 위치" }),
+    fitsBySource: z.record(z.string(), z.boolean().nullable()).optional(),
   })
   .openapi("PackageResult");
 
@@ -136,14 +139,22 @@ export const CollectResponseSchema = z
   })
   .openapi("CollectResponse");
 
+export const LockFileStateSchema = z
+  .object({
+    path: z.string().openapi({ example: "web/bun.lock" }),
+    format: z.string().nullable().openapi({ example: "bun" }),
+    sha: z.string().nullable().openapi({ description: "마지막으로 읽은 blob sha" }),
+    packages: z.number().nullable().openapi({ description: "이 파일의 패키지 수" }),
+    error: z.string().nullable(),
+  })
+  .openapi("LockFileState");
 export const ProjectRepoSchema = z
   .object({
     installationId: z.number().nullable().openapi({ description: "App 설치가 해제되면 null (동기화 멈춤)" }),
     repoId: z.number(),
     fullName: z.string().openapi({ example: "owner/app" }),
     branch: z.string(),
-    path: z.string().openapi({ example: "package-lock.json" }),
-    sha: z.string().nullable().openapi({ description: "마지막으로 읽은 lock 파일 blob sha" }),
+    files: z.array(LockFileStateSchema).openapi({ description: "묶인 lock 파일들" }),
     syncedAt: z.string().nullable(),
     error: z.string().nullable(),
   })
@@ -190,6 +201,7 @@ export const PackageFolderSchema = z
         name: z.string().openapi({ example: "package-lock.json" }),
         kind: z.enum(["npm", "yarn", "pnpm", "bun", "bun-binary", "manifest"]),
         supported: z.boolean().openapi({ description: "점검할 수 있는 lock 파일인지 (package.json·bun.lockb 는 false)" }),
+        suggested: z.boolean().openapi({ description: "기본 선택 여부 (테스트·예시 폴더의 lock 은 false)" }),
       }),
     ),
   })
@@ -201,7 +213,11 @@ export const CreateFromRepoBodySchema = z
   .object({
     installationId: z.number().int().positive(),
     repoId: z.number().int().positive(),
-    path: z.string().min(1).max(400).openapi({ example: "client/package-lock.json", description: "package-lock.json·npm-shrinkwrap.json·yarn.lock·pnpm-lock.yaml·bun.lock" }),
+    paths: z
+      .array(z.string().min(1).max(400))
+      .min(1)
+      .max(20)
+      .openapi({ example: ["bun.lock", "web/bun.lock"], description: "묶을 lock 파일 경로 (package-lock.json·npm-shrinkwrap.json·yarn.lock·pnpm-lock.yaml·bun.lock)" }),
     name: z.string().max(100).optional().openapi({ description: "없으면 레포 이름" }),
   })
   .openapi("CreateFromRepoBody");

@@ -71,8 +71,11 @@ const FILE_KIND: Record<string, PackageFileKind> = {
 export interface PackageFolder {
   /** 레포 안 폴더 ("" = 루트) */
   dir: string;
-  files: { path: string; name: string; kind: PackageFileKind; supported: boolean }[];
+  files: { path: string; name: string; kind: PackageFileKind; supported: boolean; suggested: boolean }[];
 }
+
+/** 테스트·예시용 폴더의 lock 은 실제 의존성이 아니다 (일부러 취약한 버전을 넣기도 한다). 기본 선택에서 뺀다 */
+const SAMPLE_DIR = /(^|\/)(tests?|__tests__|spec|specs|fixtures?|__fixtures__|examples?|samples?|e2e|demo|docs?)(\/|$)/i;
 
 /** lock 파일 경로 검증: 상대 경로, .. 없음, node_modules 밖, 점검할 수 있는 lock 파일 이름 */
 export function isLockPath(p: string): boolean {
@@ -94,7 +97,8 @@ export function groupPackageFiles(paths: string[]): PackageFolder[] {
     if (!kind) continue;
     const dir = parts.slice(0, -1).join("/");
     const f = byDir.get(dir) ?? { dir, files: [] };
-    f.files.push({ path, name, kind, supported: kind !== "manifest" && kind !== "bun-binary" });
+    const supported = kind !== "manifest" && kind !== "bun-binary";
+    f.files.push({ path, name, kind, supported, suggested: supported && !SAMPLE_DIR.test(dir) });
     byDir.set(dir, f);
   }
   const order = Object.keys(FILE_KIND);
@@ -230,25 +234,26 @@ export class GitHubApp {
     return { installationId, id: r.id, fullName: r.full_name, private: !!r.private, defaultBranch: r.default_branch };
   }
 
-  /** 브랜치 안의 패키지 파일(lock 파일·package.json)을 폴더별로 (node_modules·숨김 폴더 제외, 최대 100개 폴더) */
-  async findPackageFiles(installationId: number, repoId: number, branch: string): Promise<{ folders: PackageFolder[]; truncated: boolean }> {
-    const j = await this.asInstallation<{ tree: { path: string; type: string }[]; truncated: boolean }>(
+  /** 브랜치의 모든 파일과 blob sha·크기 (호출 한 번으로 lock 파일들이 바뀌었는지 안다) */
+  async treeBlobs(installationId: number, repoId: number, branch: string): Promise<{ blobs: Map<string, { sha: string; size: number }>; truncated: boolean }> {
+    const j = await this.asInstallation<{ tree: { path: string; type: string; sha: string; size?: number }[]; truncated: boolean }>(
       installationId,
       `${API}/repositories/${repoId}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
     );
-    const folders = groupPackageFiles(j.tree.filter((t) => t.type === "blob").map((t) => t.path));
-    return { folders: folders.slice(0, 100), truncated: j.truncated || folders.length > 100 };
+    const blobs = new Map<string, { sha: string; size: number }>();
+    for (const t of j.tree) if (t.type === "blob") blobs.set(t.path, { sha: t.sha, size: t.size ?? 0 });
+    return { blobs, truncated: j.truncated };
+  }
+
+  /** 브랜치 안의 패키지 파일(lock 파일·package.json)을 폴더별로 (node_modules·숨김 폴더 제외, 최대 100개 폴더) */
+  async findPackageFiles(installationId: number, repoId: number, branch: string): Promise<{ folders: PackageFolder[]; truncated: boolean }> {
+    const t = await this.treeBlobs(installationId, repoId, branch);
+    const folders = groupPackageFiles([...t.blobs.keys()]);
+    return { folders: folders.slice(0, 100), truncated: t.truncated || folders.length > 100 };
   }
 
   private contentsUrl(repoId: number, path: string, ref: string) {
     return `${API}/repositories/${repoId}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`;
-  }
-
-  /** 파일의 blob sha 만 (바뀌었는지 확인용). 1MB 를 넘는 파일도 메타데이터는 준다 */
-  async lockSha(installationId: number, repoId: number, path: string, ref: string): Promise<{ sha: string; size: number }> {
-    const j = await this.asInstallation<{ sha: string; size: number; type: string }>(installationId, this.contentsUrl(repoId, path, ref), "application/vnd.github.object+json");
-    if (j.type !== "file") throw new GitHubError(404, "lock 파일 경로가 파일이 아닙니다");
-    return { sha: j.sha, size: j.size };
   }
 
   /** 파일 내용 (raw, 최대 15MB) */

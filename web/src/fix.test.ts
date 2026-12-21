@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildFixPlan, isBreaking, joinLines } from "./fix";
+import { buildFixPlan, cdLine, isBreaking, joinLines } from "./fix";
 import type { PackageResult, Placement } from "./types";
 
 const place = (p: Partial<Placement> = {}): Placement => ({ direct: [], parents: [], ranges: [], roots: [], devOnly: false, alias: null, ...p });
@@ -133,6 +133,14 @@ describe("고치는 명령어", () => {
   test("칸이 빠진 예전 위치 정보도 깨지지 않는다", () => {
     const old = { direct: [{ workspace: "", kind: "prod" }] } as unknown as Placement;
     expect(joinLines(buildFixPlan([r("a", "1.0.0", { recommended: "1.0.1", via: old })], { kevOnly: false }).groups)).toBe('npm install "a@^1.0.1"');
+  });
+
+  test("lock 파일 폴더로 이동하는 첫 줄", () => {
+    expect(cdLine("")).toBeNull();
+    expect(cdLine("web")).toBe("cd web");
+    expect(cdLine("apps/client")).toBe("cd apps/client");
+    expect(cdLine("../x")).toBeNull();
+    expect(cdLine("a; rm -rf ~")).toBeNull();
   });
 
   test("취약점 없는 패키지는 대상이 아니다", () => {

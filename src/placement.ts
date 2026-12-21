@@ -115,6 +115,11 @@ export function fitsRanges(version: string | null, ranges: string[]): boolean | 
   return true;
 }
 
+/** lock 파일별 위치마다 fitsRanges */
+export function fitsBySource(version: string | null, viaBySource: Record<string, Placement>): Record<string, boolean | null> {
+  return Object.fromEntries(Object.entries(viaBySource).map(([k, v]) => [k, fitsRanges(version, v.ranges ?? [])]));
+}
+
 function folderName(path: string): string | null {
   const idx = path.lastIndexOf("node_modules/");
   if (idx < 0) return null;

@@ -292,6 +292,20 @@ button.link:hover { color: var(--ink); }
 .repo-link.warn { border-left-color: var(--bad); }
 .repo-link p { margin: 0; }
 .repo-link .row { margin-top: 0; }
+/* 레포 프로젝트: 파일 트리 + 결과 */
+.pscope { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 24px; align-items: start; margin-top: 20px; }
+@media (max-width: 1100px) { .pscope { grid-template-columns: minmax(0, 1fr); } }
+.pscope .sum { margin-top: 0; }
+.rtree { position: sticky; top: 76px; font-size: 14px; }
+.rtree ul { list-style: none; margin: 0; padding: 0; }
+.rtree ul ul { margin-left: 12px; padding-left: 10px; border-left: 1.5px solid var(--line); }
+.rtree button { font: inherit; width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; min-height: 44px; border: 0; border-left: 3px solid transparent; background: none; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
+.rtree button:hover { background: var(--soft); }
+.rtree button.on { border-left-color: var(--ink); background: var(--soft); }
+.rtree button .mut, .rtree button .gh-err { font-size: 12px; }
+.rtree-src { display: inline-block; margin: 2px 0 6px 13px; color: var(--mut); }
+.scope-t { margin: 0 0 12px; font-size: 15px; }
+.srcs { display: block; margin-top: 2px; font: 12px var(--mono); color: var(--mut); overflow-wrap: anywhere; }
 .new { display: flex; flex-direction: column; gap: 10px; padding: 20px; background: var(--plane); }
 .new label[for] { font-size: 14px; font-weight: 600; }
 .plist { list-style: none; padding: 0; margin: 16px 0 0; }

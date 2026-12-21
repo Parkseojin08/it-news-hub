@@ -2,7 +2,7 @@ import postgres from "postgres";
 import { normalizeLink } from "../feedParser";
 import type { FeedItem, KevEntry, PackageRef } from "../types";
 import { isAfter, sortAtOf, typeRank, type FeedCursor } from "./repo";
-import type { GithubInstallationRow, Project, ProjectRepoLink, ReportRecord, ReportState, Repo, SourceStatus, StoredCheckResult, StoredFeedItem } from "./repo";
+import type { GithubInstallationRow, LockFileState, Project, ProjectRepoInput, ProjectRepoLink, ReportRecord, ReportState, Repo, SourceStatus, StoredCheckResult, StoredFeedItem } from "./repo";
 
 const iso = (d: Date | string | null): string | null => (d === null ? null : new Date(d).toISOString());
 
@@ -179,8 +179,7 @@ export class PgRepo implements Repo {
             repoId: Number(r.repo_id),
             fullName: r.repo_full_name,
             branch: r.repo_branch,
-            path: r.lock_path,
-            sha: r.lock_sha ?? null,
+            files: Array.isArray(r.lock_files) ? (r.lock_files as LockFileState[]) : [],
             syncedAt: iso(r.synced_at),
             error: r.sync_error ?? null,
           };
@@ -205,18 +204,20 @@ export class PgRepo implements Repo {
       await tx`update projects set repo_installation_id = null, sync_error = ${reason} where repo_installation_id = ${installationId}`;
     });
   }
-  async setProjectRepo(projectId: string, link: Omit<ProjectRepoLink, "sha" | "syncedAt" | "error"> | null) {
+  async setProjectRepo(projectId: string, link: ProjectRepoInput | null) {
     if (!link) {
       await this.sql`update projects set repo_installation_id = null, repo_id = null, repo_full_name = null, repo_branch = null,
-        lock_path = null, lock_sha = null, synced_at = null, sync_error = null, updated_at = now() where id = ${projectId}`;
+        lock_path = null, lock_sha = null, lock_files = '[]'::jsonb, synced_at = null, sync_error = null, updated_at = now() where id = ${projectId}`;
       return;
     }
+    const files: LockFileState[] = link.paths.map((path) => ({ path, format: null, sha: null, packages: null, error: null }));
     await this.sql`update projects set repo_installation_id = ${link.installationId}, repo_id = ${link.repoId}, repo_full_name = ${link.fullName},
-      repo_branch = ${link.branch}, lock_path = ${link.path}, lock_sha = null, synced_at = null, sync_error = null, updated_at = now()
-      where id = ${projectId}`;
+      repo_branch = ${link.branch}, lock_path = null, lock_sha = null, lock_files = ${this.sql.json(files as any)}, synced_at = null, sync_error = null,
+      updated_at = now() where id = ${projectId}`;
   }
-  async recordRepoSync(projectId: string, r: { sha?: string; at: string; error: string | null }) {
-    await this.sql`update projects set lock_sha = coalesce(${r.sha ?? null}, lock_sha), synced_at = ${r.at}, sync_error = ${r.error}
+  async recordRepoSync(projectId: string, r: { at: string; error: string | null; files?: LockFileState[] }) {
+    const files = r.files ? this.sql.json(r.files as any) : null;
+    await this.sql`update projects set lock_files = coalesce(${files}::jsonb, lock_files), synced_at = ${r.at}, sync_error = ${r.error}
       where id = ${projectId} and repo_id is not null`;
   }
   async listLinkedProjects(q: { limit: number; installationId?: number; repoId?: number }) {

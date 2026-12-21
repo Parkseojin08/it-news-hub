@@ -4,7 +4,8 @@ import { api, ApiError, localDeps, setSession, supabase, type FeedItem, type Pac
 import type { ProjectSummary } from "./types";
 import { DropZone, FileButton } from "./FilePick";
 import { FixCommands } from "./FixCommands";
-import { GitHubConnect, RepoLinkPanel } from "./GitHubConnect";
+import { GitHubConnect, RepoLinkPanel, RepoTree } from "./GitHubConnect";
+import type { PackageResult as Result } from "./types";
 import { fmt, fmtShort, safeHref, sortLikeServer, tabFromHash, type Tab } from "./lib";
 import { useReveal } from "./motion";
 import { Notify } from "./Notify";
@@ -305,6 +306,8 @@ function ProjectsTab() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  // 레포 프로젝트에서 고른 lock 파일 (null = 레포 전체). 다른 프로젝트를 열면 전체로 돌아간다
+  const [scope, setScope] = useState<{ projectId: string; path: string } | null>(null);
 
   const refresh = useCallback(() => api.projects().then((r) => setList(r.projects)).catch((e) => setError(msg(e))), []);
   useEffect(() => {
@@ -465,18 +468,46 @@ function ProjectsTab() {
               {open.project.repo && (
                 <RepoLinkPanel key={open.project.id} projectId={open.project.id} repo={open.project.repo} onChanged={() => openProject(open.project.id)} />
               )}
-              <Summary results={open.checks.map((c) => c.result)} />
-              <FixCommands results={open.checks.map((c) => c.result)} />
-              <Notify
-                key={open.project.id}
-                projectId={open.project.id}
-                notifyEmail={open.project.notifyEmail}
-                onChanged={(notifyEmail) => setOpen({ ...open, project: { ...open.project, notifyEmail } })}
-              />
-              <ScanTable
-                results={sortLikeServer(open.checks.map((c) => c.result))}
-                statusOf={(r) => STATUS_LABEL[open.checks.find((c) => c.packageName === r.name && c.installedVersion === r.version)?.status ?? "none"]}
-              />
+              {(() => {
+                const all = open.checks.map((c) => c.result);
+                const repo = open.project.repo;
+                const files = repo?.files ?? [];
+                const path = scope?.projectId === open.project.id && files.some((f) => f.path === scope.path) ? scope.path : null;
+                // 파일 하나만 묶였으면 그 파일 기준으로 명령어를 만든다
+                const cmdPath = path ?? (files.length === 1 ? files[0]!.path : null);
+                const forFile = (p: string) => (r: Result): Result => ({ ...r, via: r.viaBySource?.[p] ?? null, fitsParents: r.fitsBySource?.[p] ?? null });
+                const shown = path ? all.filter((r) => r.sources?.includes(path)).map(forFile(path)) : all;
+                const cmdResults = cmdPath ? all.filter((r) => r.sources?.includes(cmdPath)).map(forFile(cmdPath)) : all;
+                const statusOf = (r: Result) =>
+                  STATUS_LABEL[open.checks.find((c) => c.packageName === r.name && c.installedVersion === r.version)?.status ?? "none"];
+                return (
+                  <div className={repo && files.length ? "pscope" : ""}>
+                    {repo && files.length > 0 && (
+                      <RepoTree repo={repo} results={all} scope={path} onScope={(p) => setScope(p ? { projectId: open.project.id, path: p } : null)} />
+                    )}
+                    <div className="pscope-main">
+                      {path && (
+                        <p className="scope-t">
+                          <code>{path}</code> 의 의존성
+                        </p>
+                      )}
+                      <Summary results={shown} />
+                      {repo && files.length > 1 && !path ? (
+                        <p className="mut note">고치는 명령어는 왼쪽에서 lock 파일을 고르면 그 폴더 기준으로 보여 줍니다.</p>
+                      ) : (
+                        <FixCommands results={cmdResults} cwd={cmdPath ? cmdPath.split("/").slice(0, -1).join("/") : undefined} />
+                      )}
+                      <Notify
+                        key={open.project.id}
+                        projectId={open.project.id}
+                        notifyEmail={open.project.notifyEmail}
+                        onChanged={(notifyEmail) => setOpen({ ...open, project: { ...open.project, notifyEmail } })}
+                      />
+                      <ScanTable results={sortLikeServer(shown)} statusOf={statusOf} showSources={!!repo && files.length > 1 && !path} />
+                    </div>
+                  </div>
+                );
+              })()}
             </>
           )}
         </div>

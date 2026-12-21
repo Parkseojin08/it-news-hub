@@ -4,7 +4,8 @@ import { isAfter, sortAtOf, typeRank, type FeedCursor } from "./repo";
 import type {
   GithubInstallationRow,
   Project,
-  ProjectRepoLink,
+  LockFileState,
+  ProjectRepoInput,
   ReportRecord,
   ReportState,
   Repo,
@@ -103,7 +104,8 @@ export class MemoryRepo implements Repo {
     return [...this.projects.values()].filter((p) => p.userId === userId);
   }
   async getProject(id: string) {
-    return this.projects.get(id) ?? null;
+    const p = this.projects.get(id);
+    return p ? { ...p, repo: p.repo ? { ...p.repo, files: p.repo.files.map((f) => ({ ...f })) } : null } : null;
   }
   async deleteProject(id: string) {
     this.writes.push("deleteProject");
@@ -136,15 +138,26 @@ export class MemoryRepo implements Repo {
       if (p.repo?.installationId === installationId) p.repo = { ...p.repo, installationId: null, error: reason };
     }
   }
-  async setProjectRepo(projectId: string, link: Omit<ProjectRepoLink, "sha" | "syncedAt" | "error"> | null) {
+  async setProjectRepo(projectId: string, link: ProjectRepoInput | null) {
     this.writes.push("setProjectRepo");
     const p = this.projects.get(projectId);
-    if (p) p.repo = link ? { ...link, sha: null, syncedAt: null, error: null } : null;
+    if (!p) return;
+    p.repo = link
+      ? {
+          installationId: link.installationId,
+          repoId: link.repoId,
+          fullName: link.fullName,
+          branch: link.branch,
+          files: link.paths.map((path) => ({ path, format: null, sha: null, packages: null, error: null })),
+          syncedAt: null,
+          error: null,
+        }
+      : null;
   }
-  async recordRepoSync(projectId: string, r: { sha?: string; at: string; error: string | null }) {
+  async recordRepoSync(projectId: string, r: { at: string; error: string | null; files?: LockFileState[] }) {
     this.writes.push("recordRepoSync");
     const p = this.projects.get(projectId);
-    if (p?.repo) p.repo = { ...p.repo, sha: r.sha ?? p.repo.sha, syncedAt: r.at, error: r.error };
+    if (p?.repo) p.repo = { ...p.repo, files: r.files ? r.files.map((f) => ({ ...f })) : p.repo.files, syncedAt: r.at, error: r.error };
   }
   async listLinkedProjects(q: { limit: number; installationId?: number; repoId?: number }) {
     return [...this.projects.values()]
@@ -152,7 +165,7 @@ export class MemoryRepo implements Repo {
       .filter((p) => (q.installationId === undefined || p.repo!.installationId === q.installationId) && (q.repoId === undefined || p.repo!.repoId === q.repoId))
       .sort((a, b) => (a.repo!.syncedAt ?? "") < (b.repo!.syncedAt ?? "") ? -1 : 1)
       .slice(0, q.limit)
-      .map((p) => ({ ...p, repo: { ...p.repo! } }));
+      .map((p) => ({ ...p, repo: { ...p.repo!, files: p.repo!.files.map((f) => ({ ...f })) } }));
   }
   async replaceDependencies(projectId: string, deps: PackageRef[]) {
     this.writes.push("replaceDependencies");

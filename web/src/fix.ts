@@ -211,6 +211,12 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
   return { groups, manual: manual.sort(byName), waiting, noPlacement, fixable: fixed.size };
 }
 
+/** lock 파일 폴더로 이동하는 첫 줄. 레포 루트에서 실행한다고 보고, 형식이 특이하면 null */
+export function cdLine(dir: string): string | null {
+  if (!dir) return null;
+  return WORKSPACE.test(dir) ? `cd ${dir}` : null;
+}
+
 /** 그룹들의 명령어를 실행 순서대로 이어 붙인다 (한 줄에 하나, bash·PowerShell·cmd 에 그대로 붙여 넣을 수 있다) */
 export function joinLines(groups: FixGroup[]): string {
   return groups.flatMap((g) => g.lines).join("\n");

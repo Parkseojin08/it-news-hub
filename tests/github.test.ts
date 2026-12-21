@@ -20,9 +20,24 @@ const lockText = (deps: Record<string, string>) =>
     },
   });
 
-/** 가짜 GitHub. file 을 바꾸면 sha 도 바뀐다 */
+const yarnText = (deps: Record<string, string>) =>
+  "# yarn lockfile v1\n\n" +
+  Object.entries(deps)
+    .map(([n, v]) => `${n}@^${v}:\n  version "${v}"\n  resolved "https://registry.yarnpkg.com/${n}/-/${n}-${v}.tgz"\n`)
+    .join("\n");
+
+/** 가짜 GitHub. 레포 me/app = 루트 package-lock.json + client/yarn.lock + 테스트 예시 lock. setFile 로 내용·sha 를 바꾼다 */
 function fakeGithub() {
-  const state = { file: lockText({ a: "1.0.0" }), sha: "s1", revoked: [] as string[], rawReads: 0, ghUserId: 42 };
+  const state = {
+    files: {
+      "package-lock.json": { text: lockText({ a: "1.0.0" }), sha: "s1" },
+      "client/yarn.lock": { text: yarnText({ a: "1.0.0", b: "2.0.0" }), sha: "y1" },
+      "tests/fixtures/package-lock.json": { text: lockText({ a: "1.0.0" }), sha: "t1" },
+    } as Record<string, { text: string; sha: string }>,
+    revoked: [] as string[],
+    rawReads: 0,
+    ghUserId: 42,
+  };
   const route: Route = (url, init) => {
     const method = init?.method ?? "GET";
     const auth = (init?.headers as Record<string, string> | undefined)?.authorization ?? "";
@@ -51,22 +66,21 @@ function fakeGithub() {
       return json({
         truncated: false,
         tree: [
-          { path: "package-lock.json", type: "blob" },
-          { path: "package.json", type: "blob" },
-          { path: "client/package.json", type: "blob" },
-          { path: "client/yarn.lock", type: "blob" },
-          { path: "server/package.json", type: "blob" },
-          { path: "node_modules/x/package-lock.json", type: "blob" },
-          { path: "README.md", type: "blob" },
+          ...Object.entries(state.files).map(([p, f]) => ({ path: p, type: "blob", sha: f.sha, size: f.text.length })),
+          { path: "package.json", type: "blob", sha: "m0", size: 10 },
+          { path: "client/package.json", type: "blob", sha: "m1", size: 10 },
+          { path: "server/package.json", type: "blob", sha: "m2", size: 10 },
+          { path: "node_modules/x/package-lock.json", type: "blob", sha: "n1", size: 10 },
+          { path: "README.md", type: "blob", sha: "r1", size: 10 },
         ],
       });
     }
-    if (path.startsWith("/repositories/100/contents/package-lock.json?ref=main")) {
-      if (accept === "application/vnd.github.raw+json") {
-        state.rawReads++;
-        return new Response(state.file, { status: 200 });
-      }
-      return json({ type: "file", sha: state.sha, size: state.file.length });
+    const contents = /^\/repositories\/100\/contents\/(.+)\?ref=main$/.exec(path);
+    if (contents && accept === "application/vnd.github.raw+json") {
+      const f = state.files[decodeURIComponent(contents[1]!)];
+      if (!f) return json({ message: "Not Found" }, 404);
+      state.rawReads++;
+      return new Response(f.text, { status: 200 });
     }
     if (path.startsWith("/repositories/")) return json({ message: "Not Found" }, 404);
     return undefined;
@@ -80,7 +94,7 @@ function setup(opts: { githubId?: string | null } = {}) {
   const fetch = mockFetch(
     gh.route,
     osvRoute({ "a@1.0.0": ["GHSA-a"] }, { "GHSA-a": fakeVuln("GHSA-a", "a", ["1.0.1"], { label: "HIGH" }) }),
-    npmRoute({ a: npmDoc(["1.0.0", "1.0.1"], "1.0.1") }),
+    npmRoute({ a: npmDoc(["1.0.0", "1.0.1"], "1.0.1"), b: npmDoc(["2.0.0"], "2.0.0") }),
   );
   const github = new GitHubApp({ slug: "it-news-hub", clientId: "Iv1.test", clientSecret: "cs", privateKey: PEM, webhookSecret: WEBHOOK_SECRET }, fetch);
   const tasks: Promise<unknown>[] = [];
@@ -118,7 +132,7 @@ const signed = (event: string, payload: unknown) => {
 
 async function linkAndCreate(s: ReturnType<typeof setup>) {
   expect((await s.app.fetch(call("POST", "/api/github/link", { code: "good" }))).status).toBe(200);
-  const r = await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, path: "package-lock.json" }));
+  const r = await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, paths: ["package-lock.json", "client/yarn.lock"] }));
   expect(r.status).toBe(201);
   return ((await r.json()) as any).project;
 }
@@ -194,55 +208,100 @@ describe("설치 확인 (installation_id 를 믿지 않는다)", () => {
     const s = setup();
     await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));
     expect((await s.app.fetch(call("GET", "/api/github/lockfiles?installationId=8&repoId=100"))).status).toBe(403);
-    expect((await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 8, repoId: 100, path: "package-lock.json" }))).status).toBe(403);
+    expect((await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 8, repoId: 100, paths: ["package-lock.json"] }))).status).toBe(403);
   });
 });
 
-describe("레포에서 프로젝트 만들기와 동기화", () => {
-  test("레포 목록과 lock 파일 경로 (node_modules 제외)", async () => {
+const collect = async (s: ReturnType<typeof setup>) =>
+  ((await (await s.app.fetch(call("POST", "/api/collect", undefined, { "x-collect-token": "secret-token" }))).json()) as any).repos;
+const rowsOf = async (s: ReturnType<typeof setup>, id: string) =>
+  (await s.repo.getCheckResults(id)).map((x) => [`${x.packageName}@${x.installedVersion}`, x.status, (x.result.sources ?? []).join(",")]).sort();
+
+describe("레포 하나 = 프로젝트 하나, 그 안의 lock 파일 여러 개", () => {
+  test("레포 목록과 폴더별 패키지 파일 (node_modules 제외, 테스트 예시 폴더는 기본 선택 아님)", async () => {
     const s = setup();
     await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));
     const repos = (await (await s.app.fetch(call("GET", "/api/github/repos"))).json()) as any;
     expect(repos.repos.map((r: any) => r.fullName)).toEqual(["me/app"]);
     const lf = (await (await s.app.fetch(call("GET", "/api/github/lockfiles?installationId=7&repoId=100"))).json()) as any;
-    expect(lf.folders.map((f: any) => [f.dir, f.files.map((x: any) => `${x.name}:${x.kind}:${x.supported}`)])).toEqual([
-      ["", ["package-lock.json:npm:true", "package.json:manifest:false"]],
-      ["client", ["yarn.lock:yarn:true", "package.json:manifest:false"]],
-      ["server", ["package.json:manifest:false"]],
+    expect(lf.folders.map((f: any) => [f.dir, f.files.map((x: any) => `${x.name}:${x.kind}:${x.supported}:${x.suggested}`)])).toEqual([
+      ["", ["package-lock.json:npm:true:true", "package.json:manifest:false:false"]],
+      ["client", ["yarn.lock:yarn:true:true", "package.json:manifest:false:false"]],
+      ["server", ["package.json:manifest:false:false"]],
+      ["tests/fixtures", ["package-lock.json:npm:true:false"]],
     ]);
     expect(lf.repo.defaultBranch).toBe("main");
   });
 
-  test("경로 검증과 프로젝트 생성: 레포 이름이 기본 이름, 점검 결과 저장", async () => {
+  test("여러 lock 을 묶어 만들면 같은 버전은 한 번만 점검하고 어느 파일에 있는지 남긴다", async () => {
     const s = setup();
     await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));
-    expect((await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, path: "../package-lock.json" }))).status).toBe(400);
-    const r = await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, path: "package-lock.json" }));
+    expect((await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, paths: ["../package-lock.json"] }))).status).toBe(400);
+    expect((await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, paths: ["package.json"] }))).status).toBe(400);
+    const r = await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, paths: ["package-lock.json", "client/yarn.lock"] }));
     expect(r.status).toBe(201);
     const j = (await r.json()) as any;
     expect(j.project.name).toBe("app");
-    expect(j.project.repo).toMatchObject({ fullName: "me/app", branch: "main", path: "package-lock.json", sha: "s1", error: null });
-    expect(j.statuses).toEqual([{ name: "a", version: "1.0.0", status: "change_required" }]);
+    expect(j.project.repo.files).toEqual([
+      { path: "client/yarn.lock", format: "yarn", sha: "y1", packages: 2, error: null },
+      { path: "package-lock.json", format: "npm", sha: "s1", packages: 1, error: null },
+    ]);
+    expect(await rowsOf(s, j.project.id)).toEqual([
+      ["a@1.0.0", "change_required", "client/yarn.lock,package-lock.json"],
+      ["b@2.0.0", "none", "client/yarn.lock"],
+    ]);
+    // npm lock 의 위치 정보는 파일별로 남는다 (고치는 명령어를 그 폴더 기준으로)
+    const a = (await s.repo.getCheckResults(j.project.id)).find((x) => x.packageName === "a")!;
+    expect(Object.keys(a.result.viaBySource ?? {})).toEqual(["package-lock.json"]);
   });
 
-  test("수집 때: sha 가 같으면 내용을 받지 않고, 바뀌면 다시 점검해 해결됨으로", async () => {
+  test("고른 파일을 하나도 읽지 못하면 프로젝트를 남기지 않는다", async () => {
+    const s = setup();
+    await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));
+    s.gh.state.files["broken/package-lock.json"] = { text: "not a lock", sha: "x1" };
+    const r = await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, paths: ["broken/package-lock.json"] }));
+    expect(r.status).toBe(422);
+    expect(await s.repo.listProjects(USER)).toEqual([]);
+  });
+
+  test("수집 때: 어느 파일도 바뀌지 않으면 내용을 받지 않고, 바뀌면 묶음 전체를 다시 점검한다", async () => {
     const s = setup();
     const p = await linkAndCreate(s);
     const reads = s.gh.state.rawReads;
-    const c1 = (await (await s.app.fetch(call("POST", "/api/collect", undefined, { "x-collect-token": "secret-token" }))).json()) as any;
-    expect(c1.repos).toEqual({ checked: 1, updated: 0, failed: 0 });
+    expect(await collect(s)).toEqual({ checked: 1, updated: 0, failed: 0 });
     expect(s.gh.state.rawReads).toBe(reads);
 
-    s.gh.state.file = lockText({ a: "1.0.1" });
-    s.gh.state.sha = "s2";
-    const c2 = (await (await s.app.fetch(call("POST", "/api/collect", undefined, { "x-collect-token": "secret-token" }))).json()) as any;
-    expect(c2.repos).toEqual({ checked: 1, updated: 1, failed: 0 });
-    expect((await s.repo.getProject(p.id))!.repo!.sha).toBe("s2");
-    const rows = await s.repo.getCheckResults(p.id);
-    expect(rows.map((x) => [x.packageName, x.installedVersion, x.status])).toEqual([["a", "1.0.1", "resolved"]]);
+    // 루트만 고쳐도 client 에 a@1.0.0 이 남아 있으면 여전히 변경 필요
+    s.gh.state.files["package-lock.json"] = { text: lockText({ a: "1.0.1" }), sha: "s2" };
+    expect(await collect(s)).toEqual({ checked: 1, updated: 1, failed: 0 });
+    expect(await rowsOf(s, p.id)).toEqual([
+      ["a@1.0.0", "change_required", "client/yarn.lock"],
+      ["a@1.0.1", "none", "package-lock.json"],
+      ["b@2.0.0", "none", "client/yarn.lock"],
+    ]);
+    // client 까지 고치면 해결됨
+    s.gh.state.files["client/yarn.lock"] = { text: yarnText({ a: "1.0.1", b: "2.0.0" }), sha: "y2" };
+    await collect(s);
+    expect(await rowsOf(s, p.id)).toEqual([
+      ["a@1.0.1", "resolved", "client/yarn.lock,package-lock.json"],
+      ["b@2.0.0", "none", "client/yarn.lock"],
+    ]);
+    expect((await s.repo.getProject(p.id))!.repo!.files.map((f) => f.sha)).toEqual(["y2", "s2"]);
   });
 
-  test("지금 다시 가져오기, 오류 기록, 연결 끊기", async () => {
+  test("한 파일이 사라지면 그 파일만 오류로 두고 지난 결과를 이어받는다", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    delete s.gh.state.files["client/yarn.lock"];
+    s.gh.state.files["package-lock.json"] = { text: lockText({ a: "1.0.1" }), sha: "s2" };
+    await collect(s);
+    const proj = (await s.repo.getProject(p.id))!;
+    expect(proj.repo!.error).toBe("lock 파일 1개를 읽지 못했습니다");
+    expect(proj.repo!.files.find((f) => f.path === "client/yarn.lock")!.error).toContain("찾지 못했습니다");
+    expect((await rowsOf(s, p.id)).map((r) => r[0])).toEqual(["a@1.0.0", "a@1.0.1", "b@2.0.0"]);
+  });
+
+  test("지금 다시 가져오기, 레포 오류 기록, 연결 끊기", async () => {
     const s = setup();
     const p = await linkAndCreate(s);
     const ok = (await (await s.app.fetch(call("POST", `/api/projects/${p.id}/sync`))).json()) as any;
@@ -271,18 +330,17 @@ describe("웹훅", () => {
   test("push 가 lock 파일을 바꾸면 응답 뒤에 다시 점검한다. 다른 파일·브랜치면 하지 않는다", async () => {
     const s = setup();
     const p = await linkAndCreate(s);
-    s.gh.state.file = lockText({ a: "1.0.1" });
-    s.gh.state.sha = "s2";
+    s.gh.state.files["client/yarn.lock"] = { text: yarnText({ a: "1.0.1", b: "2.0.0" }), sha: "y2" };
     const other = await s.app.fetch(signed("push", { ref: "refs/heads/main", installation: { id: 7 }, repository: { id: 100 }, commits: [{ modified: ["README.md"] }] }));
     expect(((await other.json()) as any).queued).toBe(0);
     const branch = await s.app.fetch(signed("push", { ref: "refs/heads/dev", installation: { id: 7 }, repository: { id: 100 }, commits: [{ modified: ["package-lock.json"] }] }));
     expect(((await branch.json()) as any).queued).toBe(0);
 
-    const r = await s.app.fetch(signed("push", { ref: "refs/heads/main", installation: { id: 7 }, repository: { id: 100 }, commits: [{ modified: ["package-lock.json"] }] }));
+    const r = await s.app.fetch(signed("push", { ref: "refs/heads/main", installation: { id: 7 }, repository: { id: 100 }, commits: [{ modified: ["client/yarn.lock"] }] }));
     expect(r.status).toBe(202);
     expect(((await r.json()) as any).queued).toBe(1);
     await Promise.all(s.tasks);
-    expect((await s.repo.getProject(p.id))!.repo!.sha).toBe("s2");
+    expect((await s.repo.getProject(p.id))!.repo!.files.find((f) => f.path === "client/yarn.lock")!.sha).toBe("y2");
   });
 
   test("App 설치를 해제하면 동기화를 멈추고 이유를 남긴다", async () => {

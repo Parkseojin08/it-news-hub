@@ -24,6 +24,7 @@ beforeAll(async () => {
   // 0005 는 auth.users 를 참조한다. Supabase 의 auth 스키마 대신 최소 테이블을 만든다
   await db.exec("create schema auth; create table auth.users (id uuid primary key);");
   await db.exec(readFileSync(join(import.meta.dir, "..", "migrations", "0005_github_repos.sql"), "utf8"));
+  await db.exec(readFileSync(join(import.meta.dir, "..", "migrations", "0006_repo_lock_files.sql"), "utf8"));
   server = new PGLiteSocketServer({ db, port: PORT, host: "127.0.0.1" });
   await server.start();
   repo = new PgRepo(`postgres://postgres:postgres@127.0.0.1:${PORT}/postgres`, { max: 1 });
@@ -183,11 +184,15 @@ describe("PgRepo (실제 PostgreSQL)", () => {
 
     const p = await repo.createProject({ userId: uid, name: "gh", notifyEmail: null });
     expect(p.repo).toBeNull();
-    await repo.setProjectRepo(p.id, { installationId: 7, repoId: 100, fullName: "me/app", branch: "main", path: "package-lock.json" });
-    await repo.recordRepoSync(p.id, { sha: "s1", at: "2026-12-21T00:00:00.000Z", error: null });
+    await repo.setProjectRepo(p.id, { installationId: 7, repoId: 100, fullName: "me/app", branch: "main", paths: ["bun.lock", "web/bun.lock"] });
+    const files = [
+      { path: "bun.lock", format: "bun", sha: "s1", packages: 3, error: null },
+      { path: "web/bun.lock", format: "bun", sha: null, packages: null, error: "없음" },
+    ];
+    await repo.recordRepoSync(p.id, { at: "2026-12-21T00:00:00.000Z", error: null, files });
     await repo.recordRepoSync(p.id, { at: "2026-12-21T01:00:00.000Z", error: "boom" });
     const got = (await repo.getProject(p.id))!;
-    expect(got.repo).toEqual({ installationId: 7, repoId: 100, fullName: "me/app", branch: "main", path: "package-lock.json", sha: "s1", syncedAt: "2026-12-21T01:00:00.000Z", error: "boom" });
+    expect(got.repo).toEqual({ installationId: 7, repoId: 100, fullName: "me/app", branch: "main", files, syncedAt: "2026-12-21T01:00:00.000Z", error: "boom" });
     expect((await repo.listLinkedProjects({ limit: 5, installationId: 7, repoId: 100 })).map((x) => x.id)).toEqual([p.id]);
     expect(await repo.listLinkedProjects({ limit: 5, repoId: 101 })).toEqual([]);
 

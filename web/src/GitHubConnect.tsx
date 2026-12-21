@@ -57,7 +57,7 @@ export function GitHubConnect({ onCreated, disabled }: Props) {
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<GithubRepo | null>(null);
   const [found, setFound] = useState<{ folders: PackageFolder[]; truncated: boolean } | null>(null);
-  const [path, setPath] = useState("");
+  const [paths, setPaths] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -109,15 +109,15 @@ export function GitHubConnect({ onCreated, disabled }: Props) {
   const choose = async (r: GithubRepo) => {
     setPicked(r);
     setFound(null);
-    setPath("");
+    setPaths([]);
     setName(r.fullName.split("/")[1] ?? r.fullName);
     setError(null);
     setBusy("패키지 파일을 찾는 중");
     try {
       const lf = await api.githubLockfiles(r.installationId, r.id);
       setFound({ folders: lf.folders, truncated: lf.truncated });
-      const first = lf.folders.flatMap((f) => f.files).find((x) => x.supported);
-      if (first) pickPath(first.path, r);
+      // 점검할 수 있는 lock 을 모두 고른 채로 시작한다 (테스트·예시 폴더 것은 빼 둔다)
+      setPaths(lf.folders.flatMap((f) => f.files).filter((x) => x.suggested).map((x) => x.path));
     } catch (e) {
       setError(msg(e));
     } finally {
@@ -125,21 +125,14 @@ export function GitHubConnect({ onCreated, disabled }: Props) {
     }
   };
 
-  /** 파일을 고르면 이름도 "레포 이름 · 폴더" 로 채운다 (직접 고친 이름은 덮지 않는다) */
-  const pickPath = (p: string, r: GithubRepo | null = picked) => {
-    setPath(p);
-    if (!r) return;
-    const base = r.fullName.split("/")[1] ?? r.fullName;
-    const dir = p.split("/").slice(0, -1).join("/");
-    setName((cur) => (cur === "" || cur === base || cur.startsWith(`${base} · `) ? (dir ? `${base} · ${dir}` : base) : cur));
-  };
+  const toggle = (p: string, on: boolean) => setPaths((cur) => (on ? [...new Set([...cur, p])] : cur.filter((x) => x !== p)));
 
   const create = async () => {
-    if (!picked || !path) return;
+    if (!picked || paths.length === 0) return;
     setError(null);
     setBusy("가져와서 점검하는 중");
     try {
-      const r = await api.createFromRepo({ installationId: picked.installationId, repoId: picked.id, path, name: name.trim() || undefined });
+      const r = await api.createFromRepo({ installationId: picked.installationId, repoId: picked.id, paths, name: name.trim() || undefined });
       setPicked(null);
       setFound(null);
       setQ("");
@@ -225,7 +218,7 @@ export function GitHubConnect({ onCreated, disabled }: Props) {
           )}
           {found && found.folders.length > 0 && (
             <fieldset className="gh-folders">
-              <legend>점검할 lock 파일 (폴더별)</legend>
+              <legend>묶을 lock 파일 (폴더별, 한 프로젝트로 점검)</legend>
               {found.folders.map((f) => {
                 const note = folderNote(f, found.folders);
                 return (
@@ -238,9 +231,10 @@ export function GitHubConnect({ onCreated, disabled }: Props) {
                       .filter((x) => x.supported)
                       .map((x) => (
                         <label key={x.path} className="check">
-                          <input type="radio" name={`${ids}-path`} value={x.path} checked={path === x.path} onChange={() => pickPath(x.path)} />
+                          <input type="checkbox" value={x.path} checked={paths.includes(x.path)} onChange={(e) => toggle(x.path, e.target.checked)} />
                           <code>{x.name}</code>
                           <span className="tag t-manual">{KIND_LABEL[x.kind]}</span>
+                          {!x.suggested && <span className="mut gh-small">테스트·예시 폴더라 기본 제외</span>}
                         </label>
                       ))}
                     {note && <p className="mut gh-small">{note}</p>}
@@ -253,8 +247,8 @@ export function GitHubConnect({ onCreated, disabled }: Props) {
           <label htmlFor={`${ids}-name`}>프로젝트 이름</label>
           <input id={`${ids}-name`} value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
           <div className="row">
-            <button className="btn" disabled={off || !path}>
-              가져와 저장
+            <button className="btn" disabled={off || paths.length === 0}>
+              {paths.length > 1 ? `${paths.length}개 묶어 저장` : "가져와 저장"}
             </button>
             <button type="button" className="btn ghost" disabled={!!busy} onClick={() => setPicked(null)}>
               다른 레포
@@ -280,6 +274,12 @@ export function GitHubConnect({ onCreated, disabled }: Props) {
   );
 }
 
+const blobHref = (repo: { fullName: string; branch: string }, path: string) =>
+  `https://github.com/${repo.fullName.split("/").map(encodeURIComponent).join("/")}/blob/${encodeURIComponent(repo.branch)}/${path
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/")}`;
+
 /** 프로젝트 상세: 연결된 레포 상태와 지금 다시 가져오기·연결 끊기 */
 export function RepoLinkPanel({
   projectId,
@@ -294,10 +294,6 @@ export function RepoLinkPanel({
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const paused = repo.installationId === null;
-  const href = `https://github.com/${repo.fullName.split("/").map(encodeURIComponent).join("/")}/blob/${encodeURIComponent(repo.branch)}/${repo.path
-    .split("/")
-    .map(encodeURIComponent)
-    .join("/")}`;
 
   const sync = async () => {
     setBusy("가져오는 중");
@@ -330,11 +326,11 @@ export function RepoLinkPanel({
       <div>
         <p>
           <span className="tag t-safe">GitHub</span>{" "}
-          <a href={href} target="_blank" rel="noreferrer">
+          <a href={`https://github.com/${repo.fullName.split("/").map(encodeURIComponent).join("/")}`} target="_blank" rel="noreferrer">
             {repo.fullName}
           </a>{" "}
           <span className="mut">
-            · <code>{repo.path}</code> · {repo.branch}
+            · {repo.branch} · lock 파일 {repo.files.length}개
           </span>
         </p>
         <p className="mut gh-small">
@@ -362,5 +358,56 @@ export function RepoLinkPanel({
         </button>
       </div>
     </section>
+  );
+}
+
+/** 레포 프로젝트의 파일 트리: 레포(전체) → lock 파일들. 고르면 그 범위로 결과를 거른다 */
+export function RepoTree({
+  repo,
+  results,
+  scope,
+  onScope,
+}: {
+  repo: NonNullable<import("./types").ProjectSummary["repo"]>;
+  results: import("./types").PackageResult[];
+  scope: string | null;
+  onScope: (path: string | null) => void;
+}) {
+  const issues = (rs: import("./types").PackageResult[]) => rs.filter((r) => r.vulns.length > 0).length;
+  const name = repo.fullName.split("/")[1] ?? repo.fullName;
+  return (
+    <nav className="rtree" aria-label="lock 파일">
+      <ul>
+        <li>
+          <button type="button" className={scope === null ? "on" : ""} aria-current={scope === null ? "true" : undefined} onClick={() => onScope(null)}>
+            <b>{name}/</b>
+            <span className="mut">
+              전체 {results.length}개{issues(results) ? ` · 취약 ${issues(results)}` : ""}
+            </span>
+          </button>
+          <ul>
+            {repo.files.map((f) => {
+              const mine = results.filter((r) => r.sources?.includes(f.path));
+              return (
+                <li key={f.path}>
+                  <button type="button" className={scope === f.path ? "on" : ""} aria-current={scope === f.path ? "true" : undefined} onClick={() => onScope(f.path)}>
+                    <code>{f.path}</code>
+                    <span className={f.error ? "gh-err" : "mut"}>
+                      {f.error ? "읽지 못함" : `${f.format ?? ""} ${mine.length}개${issues(mine) ? ` · 취약 ${issues(mine)}` : ""}`}
+                    </span>
+                  </button>
+                  {scope === f.path && f.error && <p className="gh-err gh-small">{f.error}</p>}
+                  {scope === f.path && (
+                    <a className="gh-small rtree-src" href={blobHref(repo, f.path)} target="_blank" rel="noreferrer">
+                      GitHub 에서 보기
+                    </a>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </li>
+      </ul>
+    </nav>
   );
 }

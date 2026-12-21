@@ -1,5 +1,5 @@
 import type { StoredCheckResult } from "./db/repo";
-import { fitsRanges } from "./placement";
+import { fitsBySource, fitsRanges } from "./placement";
 import type { PackageResult, ResultStatus } from "./types";
 
 /**
@@ -29,9 +29,10 @@ function priorStatus(
   currentKeys: Set<string>,
 ): { status: ResultStatus; required: string | null } {
   const same = prev.find((p) => p.packageName === name && p.installedVersion === version);
-  if (same) return { status: same.status, required: same.requiredVersion };
   const byName = prev.filter((p) => p.packageName === name && !currentKeys.has(`${p.packageName}@${p.installedVersion}`));
   const cr = byName.find((p) => p.status === "change_required");
+  // 이 버전이 이미 "없음"으로 있었어도(여러 lock 중 일부만 먼저 올린 경우), 변경 필요였던 옛 버전이 이제 모두 사라졌으면 이어받는다
+  if (same && !(same.status === "none" && cr)) return { status: same.status, required: same.requiredVersion };
   if (cr) return { status: "change_required", required: cr.requiredVersion };
   if (byName.some((p) => p.status === "resolved")) return { status: "resolved", required: null };
   return { status: "none", required: null };
@@ -50,9 +51,14 @@ export function applyResults(
   const transitions: Transition[] = [];
   for (const fresh of results) {
     if (fresh.state === "skipped") continue;
-    // 목록만으로 다시 점검한 결과(권고 대조 등)에는 lock 위치가 없다. 같은 설치본의 이전 결과에서 이어받는다
-    const old = fresh.via ? null : prev.find((p) => p.packageName === fresh.name && p.installedVersion === fresh.version)?.result.via;
-    const r: PackageResult = old ? { ...fresh, via: old, fitsParents: fitsRanges(fresh.recommended, old.ranges) } : fresh;
+    // 목록만으로 다시 점검한 결과(권고 대조·재점검)에는 lock 위치·출처 파일이 없다. 같은 설치본의 이전 결과에서 이어받는다
+    const before0 = fresh.via && fresh.sources ? null : prev.find((p) => p.packageName === fresh.name && p.installedVersion === fresh.version)?.result;
+    let r: PackageResult = fresh;
+    if (before0?.via && !fresh.via) r = { ...r, via: before0.via, fitsParents: fitsRanges(fresh.recommended, before0.via.ranges) };
+    if (before0?.sources && !fresh.sources) {
+      r = { ...r, sources: before0.sources };
+      if (before0.viaBySource) r = { ...r, viaBySource: before0.viaBySource, fitsBySource: fitsBySource(fresh.recommended, before0.viaBySource) };
+    }
     const before = priorStatus(prev, r.name, r.version, currentKeys);
     let status: ResultStatus = before.status;
     let required = before.required;

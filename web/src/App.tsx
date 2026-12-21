@@ -4,6 +4,7 @@ import { api, ApiError, localDeps, setSession, supabase, type FeedItem, type Pac
 import type { ProjectSummary } from "./types";
 import { DropZone, FileButton } from "./FilePick";
 import { FixCommands } from "./FixCommands";
+import { GitHubConnect, RepoLinkPanel } from "./GitHubConnect";
 import { fmt, fmtShort, safeHref, sortLikeServer, tabFromHash, type Tab } from "./lib";
 import { useReveal } from "./motion";
 import { Notify } from "./Notify";
@@ -348,8 +349,15 @@ function ProjectsTab() {
       <Alert text={error} onRetry={list === null && !busy ? refresh : undefined} />
       <div className="proj">
         <aside>
+          <GitHubConnect
+            disabled={busy}
+            onCreated={async (id) => {
+              await refresh();
+              await openProject(id);
+            }}
+          />
           <form className="new" onSubmit={(e) => e.preventDefault()}>
-            <label htmlFor="pname">새 프로젝트 이름</label>
+            <label htmlFor="pname">또는 lock 파일 직접 올리기: 프로젝트 이름</label>
             <input id="pname" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder="예: 사내 관리자 웹" />
             <FileButton label="lock 파일 골라 저장" onFile={create} disabled={busy || !name.trim()} />
           </form>
@@ -365,7 +373,7 @@ function ProjectsTab() {
                   onClick={() => openProject(p.id)}
                 >
                   <b>{p.name}</b>
-                  <span className="mut">{fmt(p.updatedAt)}</span>
+                  <span className="mut">{p.repo ? `${p.repo.fullName} · ` : ""}{fmt(p.updatedAt)}</span>
                 </button>
               </li>
             ))}
@@ -375,7 +383,7 @@ function ProjectsTab() {
           {busy && <Busy text="처리 중" />}
           {!open && !busy && (
             <div className="blank">
-              <p>왼쪽에서 프로젝트를 고르거나, 이름을 적고 lock 파일을 올려 새로 만드세요.</p>
+              <p>왼쪽에서 프로젝트를 고르거나, GitHub 레포를 연결하거나 lock 파일을 올려 새로 만드세요.</p>
             </div>
           )}
           {open && (
@@ -454,6 +462,9 @@ function ProjectsTab() {
                   </button>
                 </div>
               </div>
+              {open.project.repo && (
+                <RepoLinkPanel key={open.project.id} projectId={open.project.id} repo={open.project.repo} onChanged={() => openProject(open.project.id)} />
+              )}
               <Summary results={open.checks.map((c) => c.result)} />
               <FixCommands results={open.checks.map((c) => c.result)} />
               <Notify

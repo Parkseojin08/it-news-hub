@@ -132,12 +132,69 @@ export const CollectResponseSchema = z
     sources: z.array(z.object({ sourceId: z.string(), status: z.enum(["ok", "failed", "skipped_not_due", "skipped_no_token"]), inserted: z.number().optional(), error: z.string().optional() })),
     matching: z.any(),
     reports: z.any(),
+    repos: z.any().optional().openapi({ description: "연결된 레포 동기화 요약 {checked, updated, failed}" }),
   })
   .openapi("CollectResponse");
 
+export const ProjectRepoSchema = z
+  .object({
+    installationId: z.number().nullable().openapi({ description: "App 설치가 해제되면 null (동기화 멈춤)" }),
+    repoId: z.number(),
+    fullName: z.string().openapi({ example: "owner/app" }),
+    branch: z.string(),
+    path: z.string().openapi({ example: "package-lock.json" }),
+    sha: z.string().nullable().openapi({ description: "마지막으로 읽은 lock 파일 blob sha" }),
+    syncedAt: z.string().nullable(),
+    error: z.string().nullable(),
+  })
+  .openapi("ProjectRepo");
+
 export const ProjectSchema = z
-  .object({ id: z.string(), userId: z.string(), name: z.string(), notifyEmail: z.string().nullable(), createdAt: z.string(), updatedAt: z.string() })
+  .object({
+    id: z.string(),
+    userId: z.string(),
+    name: z.string(),
+    notifyEmail: z.string().nullable(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    repo: ProjectRepoSchema.nullable().openapi({ description: "연결된 GitHub 레포. 없으면 lock 파일을 직접 올린 프로젝트" }),
+  })
   .openapi("Project");
+
+export const GithubInstallationSchema = z.object({ installationId: z.number(), accountLogin: z.string(), accountType: z.string() }).openapi("GithubInstallation");
+export const GithubStatusResponseSchema = z
+  .object({
+    enabled: z.boolean().openapi({ description: "서버에 GitHub App 설정이 있는지" }),
+    installUrl: z.string().nullable(),
+    authorizeUrl: z.string().nullable().openapi({ description: "이미 설치했을 때 연결만 다시 확인하는 주소" }),
+    installations: z.array(GithubInstallationSchema),
+  })
+  .openapi("GithubStatus");
+export const GithubLinkBodySchema = z.object({ code: z.string().min(1).max(200).openapi({ description: "GitHub 콜백의 code" }) }).openapi("GithubLinkBody");
+export const GithubRepoSchema = z
+  .object({ installationId: z.number(), id: z.number(), fullName: z.string(), private: z.boolean(), defaultBranch: z.string() })
+  .openapi("GithubRepo");
+export const GithubReposResponseSchema = z
+  .object({ repos: z.array(GithubRepoSchema), failed: z.array(z.string()).openapi({ description: "목록을 읽지 못한 설치(계정 이름)" }) })
+  .openapi("GithubRepos");
+export const GithubLockfilesQuerySchema = z.object({
+  installationId: z.string().regex(/^\d{1,15}$/).openapi({ param: { name: "installationId", in: "query" } }),
+  repoId: z.string().regex(/^\d{1,15}$/).openapi({ param: { name: "repoId", in: "query" } }),
+});
+export const GithubLockfilesResponseSchema = z
+  .object({ repo: GithubRepoSchema, paths: z.array(z.string()), truncated: z.boolean() })
+  .openapi("GithubLockfiles");
+export const CreateFromRepoBodySchema = z
+  .object({
+    installationId: z.number().int().positive(),
+    repoId: z.number().int().positive(),
+    path: z.string().min(1).max(400).openapi({ example: "package-lock.json" }),
+    name: z.string().max(100).optional().openapi({ description: "없으면 레포 이름" }),
+  })
+  .openapi("CreateFromRepoBody");
+export const RepoSyncResponseSchema = z
+  .object({ project: ProjectSchema, outcome: z.enum(["updated", "unchanged", "busy", "error"]), error: z.string().nullable() })
+  .openapi("RepoSyncResponse");
 
 export const CreateProjectBodySchema = z
   .object({ name: z.string().openapi({ description: "1~100자" }), content: z.string().openapi({ description: "package-lock.json 파일 내용" }) })

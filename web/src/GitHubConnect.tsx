@@ -1,0 +1,325 @@
+// 내 프로젝트: GitHub 레포에서 package-lock.json 가져오기 (GitHub App, 읽기 권한만)
+import { useEffect, useId, useMemo, useState } from "react";
+import { api, ApiError } from "./api";
+import type { GithubRepo, GithubStatus } from "./types";
+
+interface Props {
+  /** 프로젝트를 만들면 그 id 로 연다 */
+  onCreated: (projectId: string) => void | Promise<void>;
+  disabled?: boolean;
+}
+
+const msg = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
+
+// 콜백 code 는 한 번만 쓸 수 있다. 화면이 다시 그려져도(개발 모드의 두 번 실행 등) 확인 요청을 하나만 보낸다
+let linking: Promise<GithubStatus> | null = null;
+let noteOnce: string | null | undefined;
+function takeNote(): string | null {
+  if (noteOnce === undefined) {
+    noteOnce = sessionStorage.getItem("itnh.ghNote");
+    sessionStorage.removeItem("itnh.ghNote");
+  }
+  return noteOnce;
+}
+function startStatus(): { linking: boolean; status: Promise<GithubStatus> } {
+  const code = sessionStorage.getItem("itnh.ghCode");
+  if (code) {
+    sessionStorage.removeItem("itnh.ghCode");
+    linking = api.githubLink(code).finally(() => setTimeout(() => (linking = null), 0));
+  }
+  return linking ? { linking: true, status: linking } : { linking: false, status: api.github() };
+}
+
+export function GitHubConnect({ onCreated, disabled }: Props) {
+  const ids = useId();
+  const [status, setStatus] = useState<GithubStatus | null>(null);
+  const [repos, setRepos] = useState<GithubRepo[] | null>(null);
+  const [failed, setFailed] = useState<string[]>([]);
+  const [q, setQ] = useState("");
+  const [picked, setPicked] = useState<GithubRepo | null>(null);
+  const [paths, setPaths] = useState<{ list: string[]; truncated: boolean } | null>(null);
+  const [path, setPath] = useState("");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  // 콜백 페이지(github-callback.html)가 남긴 안내 (조직 승인 대기 등)
+  const [note, setNote] = useState<string | null>(takeNote);
+
+  const loadRepos = async () => {
+    const r = await api.githubRepos();
+    setRepos(r.repos);
+    setFailed(r.failed);
+  };
+
+  // 처음: 콜백에서 받은 code 가 있으면 설치 확인부터, 아니면 상태만
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const start = startStatus();
+      setBusy(start.linking ? "GitHub 연결을 확인하는 중" : "불러오는 중");
+      try {
+        const st = await start.status;
+        if (!alive) return;
+        setStatus(st);
+        if (start.linking && st.installations.length === 0) setNote("확인된 설치가 없습니다. GitHub 에서 App 을 설치한 뒤 다시 연결하세요.");
+        if (st.enabled && st.installations.length) {
+          const r = await api.githubRepos();
+          if (!alive) return;
+          setRepos(r.repos);
+          setFailed(r.failed);
+        }
+      } catch (e) {
+        if (!alive) return;
+        setError(msg(e));
+        // 연결 확인이 실패해도 상태는 보여 준다
+        api.github().then((st) => alive && setStatus(st)).catch(() => {});
+      } finally {
+        if (alive) setBusy(null);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const shown = useMemo(() => {
+    const n = q.trim().toLowerCase();
+    return (repos ?? []).filter((r) => !n || r.fullName.toLowerCase().includes(n)).slice(0, 50);
+  }, [repos, q]);
+
+  const choose = async (r: GithubRepo) => {
+    setPicked(r);
+    setPaths(null);
+    setPath("");
+    setName(r.fullName.split("/")[1] ?? r.fullName);
+    setError(null);
+    setBusy("lock 파일을 찾는 중");
+    try {
+      const lf = await api.githubLockfiles(r.installationId, r.id);
+      setPaths({ list: lf.paths, truncated: lf.truncated });
+      if (lf.paths.length) setPath(lf.paths[0]!);
+    } catch (e) {
+      setError(msg(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const create = async () => {
+    if (!picked || !path) return;
+    setError(null);
+    setBusy("가져와서 점검하는 중");
+    try {
+      const r = await api.createFromRepo({ installationId: picked.installationId, repoId: picked.id, path, name: name.trim() || undefined });
+      setPicked(null);
+      setPaths(null);
+      setQ("");
+      await onCreated(r.project.id);
+    } catch (e) {
+      setError(msg(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // 서버에 App 설정이 없으면 아무것도 보이지 않는다 (직접 올리기만)
+  if (status && !status.enabled) return null;
+  const off = disabled || !!busy;
+  const connected = (status?.installations.length ?? 0) > 0;
+
+  return (
+    <section className="gh" aria-labelledby={`${ids}-h`}>
+      <h3 id={`${ids}-h`}>GitHub 레포에서 가져오기</h3>
+      {note && <p className="gh-note">{note}</p>}
+      {error && (
+        <p className="gh-err" role="alert">
+          {error}
+        </p>
+      )}
+      {busy && (
+        <p className="mut gh-busy" aria-live="polite">
+          {busy}…
+        </p>
+      )}
+
+      {status && !connected && (
+        <>
+          <p className="mut">
+            레포를 연결하면 push 할 때마다 lock 파일을 다시 가져와 점검합니다. 직접 다시 올릴 필요가 없습니다.
+          </p>
+          <a className={`btn ${off ? "off" : ""}`} href={status.installUrl ?? undefined} aria-disabled={off}>
+            GitHub 레포 연결
+          </a>
+          {status.authorizeUrl && (
+            <a className="gh-small" href={status.authorizeUrl}>
+              이미 설치했다면 연결만 확인
+            </a>
+          )}
+        </>
+      )}
+
+      {connected && !picked && (
+        <>
+          <label htmlFor={`${ids}-q`} className="sr">
+            레포 찾기
+          </label>
+          <input id={`${ids}-q`} type="search" placeholder="레포 이름으로 찾기" value={q} onChange={(e) => setQ(e.target.value)} disabled={!repos} />
+          <ul className="gh-repos" aria-label="연결된 레포">
+            {repos === null && <li className="mut">레포 목록을 불러오는 중</li>}
+            {repos?.length === 0 && <li className="mut">App 에 허용한 레포가 없습니다. 아래 “레포 추가”에서 고르세요.</li>}
+            {shown.map((r) => (
+              <li key={`${r.installationId}/${r.id}`}>
+                <button type="button" disabled={off} onClick={() => choose(r)}>
+                  <span>{r.fullName}</span>
+                  {r.private && <span className="tag t-manual">비공개</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {failed.length > 0 && <p className="mut gh-small">목록을 읽지 못한 계정: {failed.join(", ")} (설치가 해제됐을 수 있습니다)</p>}
+        </>
+      )}
+
+      {picked && (
+        <form
+          className="gh-pick"
+          onSubmit={(e) => {
+            e.preventDefault();
+            create();
+          }}
+        >
+          <p>
+            <b>{picked.fullName}</b> <span className="mut">· {picked.defaultBranch} 브랜치</span>
+          </p>
+          {paths && paths.list.length === 0 && <p className="gh-err">이 레포의 기본 브랜치에 package-lock.json 이 없습니다.</p>}
+          {paths && paths.list.length > 1 && (
+            <fieldset>
+              <legend>lock 파일</legend>
+              {paths.list.map((p) => (
+                <label key={p} className="check">
+                  <input type="radio" name={`${ids}-path`} value={p} checked={path === p} onChange={() => setPath(p)} />
+                  <code>{p}</code>
+                </label>
+              ))}
+              {paths.truncated && <p className="mut gh-small">파일이 많아 일부만 보여 줍니다.</p>}
+            </fieldset>
+          )}
+          {paths && paths.list.length === 1 && (
+            <p className="mut">
+              lock 파일: <code>{path}</code>
+            </p>
+          )}
+          <label htmlFor={`${ids}-name`}>프로젝트 이름</label>
+          <input id={`${ids}-name`} value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
+          <div className="row">
+            <button className="btn" disabled={off || !path}>
+              가져와 저장
+            </button>
+            <button type="button" className="btn ghost" disabled={!!busy} onClick={() => setPicked(null)}>
+              다른 레포
+            </button>
+          </div>
+        </form>
+      )}
+
+      {connected && status?.installUrl && (
+        <p className="gh-small">
+          <a href={status.installUrl}>레포 추가·권한 바꾸기</a>
+          {" · "}
+          <button type="button" className="link" disabled={off} onClick={() => loadRepos().catch((e) => setError(msg(e)))}>
+            목록 새로고침
+          </button>
+        </p>
+      )}
+      <p className="mut gh-small">
+        읽기 권한(Contents·Metadata)만 요청합니다. 고른 lock 파일만 읽고, 저장하는 것은 패키지 이름과 버전뿐입니다. 설치할 때 “Only select
+        repositories”로 필요한 레포만 고르는 것을 권합니다.
+      </p>
+    </section>
+  );
+}
+
+/** 프로젝트 상세: 연결된 레포 상태와 지금 다시 가져오기·연결 끊기 */
+export function RepoLinkPanel({
+  projectId,
+  repo,
+  onChanged,
+}: {
+  projectId: string;
+  repo: NonNullable<import("./types").ProjectSummary["repo"]>;
+  /** 다시 가져오거나 끊은 뒤 프로젝트를 다시 읽는다 */
+  onChanged: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+  const paused = repo.installationId === null;
+  const href = `https://github.com/${repo.fullName.split("/").map(encodeURIComponent).join("/")}/blob/${encodeURIComponent(repo.branch)}/${repo.path
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/")}`;
+
+  const sync = async () => {
+    setBusy("가져오는 중");
+    setResult(null);
+    try {
+      const r = await api.syncProject(projectId);
+      setResult(r.outcome === "error" ? null : r.outcome === "busy" ? "이미 다시 가져오는 중입니다." : "가져와서 다시 점검했습니다.");
+      await onChanged();
+    } catch (e) {
+      setResult(msg(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const unlink = async () => {
+    if (!window.confirm(`${repo.fullName} 연결을 끊습니다. 점검 결과는 남고, 이후에는 lock 파일을 직접 올려야 합니다.`)) return;
+    setBusy("연결을 끊는 중");
+    try {
+      await api.unlinkRepo(projectId);
+      await onChanged();
+    } catch (e) {
+      setResult(msg(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section className={`repo-link ${paused || repo.error ? "warn" : ""}`} aria-label="연결된 GitHub 레포">
+      <div>
+        <p>
+          <span className="tag t-safe">GitHub</span>{" "}
+          <a href={href} target="_blank" rel="noreferrer">
+            {repo.fullName}
+          </a>{" "}
+          <span className="mut">
+            · <code>{repo.path}</code> · {repo.branch}
+          </span>
+        </p>
+        <p className="mut gh-small">
+          {paused
+            ? "동기화를 멈췄습니다."
+            : `push 하면 자동으로 다시 점검합니다. 마지막 확인: ${repo.syncedAt ? new Date(repo.syncedAt).toLocaleString("ko-KR") : "아직 없음"}`}
+        </p>
+        {repo.error && (
+          <p className="gh-err" role="alert">
+            {repo.error}
+          </p>
+        )}
+        {result && (
+          <p className="mut gh-small" aria-live="polite">
+            {result}
+          </p>
+        )}
+      </div>
+      <div className="row">
+        <button className="btn sm" disabled={!!busy || paused} onClick={sync}>
+          {busy === "가져오는 중" ? "가져오는 중…" : "지금 다시 가져오기"}
+        </button>
+        <button className="btn ghost sm" disabled={!!busy} onClick={unlink}>
+          연결 끊기
+        </button>
+      </div>
+    </section>
+  );
+}

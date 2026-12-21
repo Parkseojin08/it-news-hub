@@ -8,7 +8,9 @@ import { Classifier } from "./classify";
 import { runCollection } from "./collect";
 import { sortAtOf, typeRank, type FeedCursor, type Repo, type StoredFeedItem } from "./db/repo";
 import type { FetchLike } from "./http";
+import { GitHubApp, GitHubError, githubAppConfigFromEnv, githubErrorMessage, isLockPath, verifyWebhookSignature } from "./github";
 import { parseLockfile, validatePackageList } from "./lockfile";
+import { pushTouches, syncProjectRepo } from "./repoSync";
 import { saveProjectLock } from "./projects";
 import type { MailAdapter, ReportPolicy } from "./report/interfaces";
 import { clientKey, RateLimiter, Semaphore } from "./rateLimit";
@@ -34,6 +36,10 @@ export interface AppDeps {
   classifier?: Classifier;
   mailAdapter?: MailAdapter | null;
   reportPolicy?: ReportPolicy | null;
+  /** GitHub App. 주지 않으면 환경 변수로 만든다 (설정이 없으면 레포 연결이 꺼진다) */
+  github?: GitHubApp | null;
+  /** 응답 뒤에 이어서 할 일 (웹훅 처리). 테스트에서 기다릴 수 있게 바꿔 끼운다 */
+  defer?: (task: Promise<unknown>) => void;
 }
 
 type Vars = { Variables: { user: AuthUser | null } };
@@ -98,7 +104,8 @@ export function createApp(deps: AppDeps) {
   const isScanRequest = (method: string, path: string) =>
     (method === "POST" && (path === "/api/scan" || path === "/api/scan/lockfile" || path === "/api/projects")) ||
     (method === "PUT" && /^\/api\/projects\/[^/]+\/lockfile$/.test(path)) ||
-    (method === "POST" && /^\/api\/projects\/[^/]+\/recheck$/.test(path));
+    (method === "POST" && /^\/api\/projects\/[^/]+\/(recheck|sync)$/.test(path)) ||
+    (method === "POST" && path === "/api/projects/from-repo");
   app.use("/api/*", async (c, next) => {
     if (!isScanRequest(c.req.method, c.req.path)) return next();
     const user = c.get("user");
@@ -121,6 +128,9 @@ export function createApp(deps: AppDeps) {
   });
 
   const scanDeps = { fetch: deps.fetch, kevLookup: (c: string[]) => deps.repo.kevLookup(c) };
+  const ghCfg = githubAppConfigFromEnv(deps.env);
+  const github: GitHubApp | null = deps.github !== undefined ? deps.github : ghCfg ? new GitHubApp(ghCfg, deps.fetch) : null;
+  const defer = deps.defer ?? ((t: Promise<unknown>) => void t.catch((e) => console.error("[defer]", e)));
 
   app.openapi(R.healthRoute, (c) => c.json({ ok: true }, 200));
 
@@ -252,6 +262,7 @@ export function createApp(deps: AppDeps) {
             env: runEnv,
             mailAdapter: deps.mailAdapter ?? null,
             reportPolicy: deps.reportPolicy ?? null,
+            github,
           });
         } finally {
           await deps.repo.releaseLease("collect").catch(() => {});
@@ -386,6 +397,172 @@ export function createApp(deps: AppDeps) {
     return send(c, { project: r.project, ...out });
   });
 
+  // ── GitHub 레포 연결 ──
+  // 웹훅: GitHub 가 서명해 보낸다. 로그인 대상이 아니다
+  app.post("/api/github/webhook", async (c) => {
+    const secret = github?.cfg.webhookSecret;
+    if (!github || !secret) return c.json({ error: "웹훅이 설정되지 않았습니다" }, 503);
+    const body = await c.req.text();
+    if (!verifyWebhookSignature(secret, body, c.req.header("x-hub-signature-256"))) return c.json({ error: "서명이 맞지 않습니다" }, 401);
+    const event = c.req.header("x-github-event") ?? "";
+    let payload: any;
+    try {
+      payload = JSON.parse(body);
+    } catch {
+      return c.json({ error: "JSON 이 아닙니다" }, 400);
+    }
+    const installationId = Number(payload?.installation?.id);
+    if (event === "installation" && payload.action === "deleted" && installationId) {
+      await deps.repo.removeGithubInstallation(installationId, "GitHub App 설치가 해제되어 동기화를 멈췄습니다. 다시 연결하세요");
+    } else if (event === "push" && installationId && Number.isInteger(payload?.repository?.id)) {
+      const linked = await deps.repo.listLinkedProjects({ limit: 100, installationId, repoId: payload.repository.id });
+      const targets = linked.filter((p) => pushTouches(p, payload));
+      // GitHub 는 10초 안에 응답을 기다린다. 다시 점검은 응답 뒤에 한다 (놓쳐도 수집 때 sha 비교로 따라잡는다)
+      if (targets.length) {
+        defer(
+          (async () => {
+            for (const p of targets) await syncProjectRepo({ repo: deps.repo, github, fetch: deps.fetch }, p, { force: false });
+          })(),
+        );
+      }
+      return c.json({ ok: true, queued: targets.length }, 202);
+    }
+    return c.json({ ok: true }, 202);
+  });
+
+  app.use("/api/github/*", async (c, next) => {
+    if (c.req.path === "/api/github/webhook") return next();
+    if (!c.get("user")) return c.json({ error: "로그인이 필요합니다" }, 401);
+    await next();
+  });
+  app.use("/api/github", async (c, next) => {
+    if (!c.get("user")) return c.json({ error: "로그인이 필요합니다" }, 401);
+    await next();
+  });
+  const noGithub = (c: any) => send(c, { error: "서버에 GitHub App 설정이 없어 레포 연결을 쓸 수 없습니다" }, 503);
+  const statusOf = async (userId: string) => ({
+    enabled: !!github,
+    installUrl: github?.installUrl ?? null,
+    authorizeUrl: github?.authorizeUrl ?? null,
+    installations: github ? await deps.repo.listGithubInstallations(userId) : [],
+  });
+  /** 이 회원이 GitHub 에서 확인한 설치인지 */
+  const ownsInstallation = async (userId: string, installationId: number) =>
+    (await deps.repo.listGithubInstallations(userId)).some((x) => x.installationId === installationId);
+
+  app.openapi(R.githubStatusRoute, async (c) => send(c, await statusOf(requireUser(c)!.id)));
+
+  app.openapi(R.githubLinkRoute, async (c) => {
+    if (!github) return noGithub(c);
+    const user = requireUser(c)!;
+    if (!user.githubId) return send(c, { error: "GitHub 로 로그인한 계정만 레포를 연결할 수 있습니다" }, 403);
+    let token: string;
+    try {
+      token = await github.exchangeCode(c.req.valid("json").code);
+    } catch (e) {
+      return send(c, { error: e instanceof GitHubError ? e.message : "GitHub 인증을 확인하지 못했습니다" }, 400);
+    }
+    try {
+      // installation_id 는 주소에서 바꿔 넣을 수 있으므로 믿지 않는다.
+      // GitHub 가 알려 준 사용자 id 가 로그인한 계정과 같을 때만, 그 사용자가 접근할 수 있는 설치를 저장한다
+      const gh = await github.userOf(token);
+      if (String(gh.id) !== user.githubId) {
+        return send(c, { error: `로그인한 계정과 다른 GitHub 계정(${gh.login})으로 승인했습니다. 같은 계정으로 다시 연결하세요` }, 403);
+      }
+      const list = await github.userInstallations(token);
+      await deps.repo.replaceGithubInstallations(user.id, list);
+      return send(c, await statusOf(user.id));
+    } catch (e) {
+      return send(c, { error: githubErrorMessage(e) }, 400);
+    } finally {
+      await github.revokeUserToken(token);
+    }
+  });
+
+  app.openapi(R.githubReposRoute, async (c) => {
+    if (!github) return noGithub(c);
+    const installs = await deps.repo.listGithubInstallations(requireUser(c)!.id);
+    const repos: Awaited<ReturnType<GitHubApp["listRepos"]>> = [];
+    const failed: string[] = [];
+    for (const i of installs) {
+      try {
+        repos.push(...(await github.listRepos(i.installationId)));
+      } catch {
+        failed.push(i.accountLogin);
+      }
+    }
+    repos.sort((a, b) => (a.fullName.toLowerCase() < b.fullName.toLowerCase() ? -1 : 1));
+    return send(c, { repos, failed });
+  });
+
+  app.openapi(R.githubLockfilesRoute, async (c) => {
+    if (!github) return noGithub(c);
+    const q = c.req.valid("query");
+    const installationId = Number(q.installationId);
+    if (!(await ownsInstallation(requireUser(c)!.id, installationId))) return send(c, { error: "연결하지 않은 GitHub 설치입니다" }, 403);
+    try {
+      const repo = await github.getRepo(installationId, Number(q.repoId));
+      const found = await github.findLockfiles(installationId, repo.id, repo.defaultBranch);
+      return send(c, { repo, ...found });
+    } catch (e) {
+      return send(c, { error: githubErrorMessage(e) }, 404);
+    }
+  });
+
+  app.openapi(R.createFromRepoRoute, async (c) => {
+    if (!github) return noGithub(c);
+    const user = requireUser(c)!;
+    const body = c.req.valid("json");
+    if (!isLockPath(body.path)) return send(c, { error: "package-lock.json 경로가 아닙니다" }, 400);
+    if (!(await ownsInstallation(user.id, body.installationId))) return send(c, { error: "연결하지 않은 GitHub 설치입니다" }, 403);
+    let repoInfo, meta, text;
+    try {
+      repoInfo = await github.getRepo(body.installationId, body.repoId);
+      meta = await github.lockSha(body.installationId, repoInfo.id, body.path, repoInfo.defaultBranch);
+      text = await github.lockText(body.installationId, repoInfo.id, body.path, repoInfo.defaultBranch, meta.size);
+    } catch (e) {
+      const status = e instanceof GitHubError ? e.status : (e as { status?: number }).status;
+      return send(c, { error: githubErrorMessage(e) }, status === 404 ? 404 : status === 413 ? 400 : 502);
+    }
+    const parsed = parseLockfile(text);
+    if (!parsed.ok) return send(c, { error: parsed.message, code: parsed.code }, 422);
+    const name = (body.name?.trim() || repoInfo.fullName.split("/")[1] || repoInfo.fullName).slice(0, 100);
+    const created = await deps.repo.createProject({ userId: user.id, name, notifyEmail: user.email });
+    try {
+      await deps.repo.setProjectRepo(created.id, {
+        installationId: body.installationId,
+        repoId: repoInfo.id,
+        fullName: repoInfo.fullName,
+        branch: repoInfo.defaultBranch,
+        path: body.path,
+      });
+      const out = await saveProjectLock(deps.repo, created, parsed.packages, { fetch: deps.fetch }, { reupload: false });
+      await deps.repo.recordRepoSync(created.id, { sha: meta.sha, at: new Date().toISOString(), error: null });
+      const project = await deps.repo.getProject(created.id);
+      return send(c, { project, ...out, skipped: parsed.skipped }, 201);
+    } catch (e) {
+      await deps.repo.deleteProject(created.id).catch(() => {});
+      throw e;
+    }
+  });
+
+  app.openapi(R.syncProjectRoute, async (c) => {
+    const r = await ownProject(c);
+    if (r.err) return r.err as never;
+    if (!r.project!.repo) return send(c, { error: "연결된 레포가 없습니다" }, 400);
+    if (!github) return noGithub(c);
+    const outcome = await syncProjectRepo({ repo: deps.repo, github, fetch: deps.fetch }, r.project!, { force: true });
+    const project = await deps.repo.getProject(r.project!.id);
+    return send(c, { project, outcome: outcome.kind, error: outcome.kind === "error" ? outcome.error : null });
+  });
+
+  app.openapi(R.unlinkRepoRoute, async (c) => {
+    const r = await ownProject(c);
+    if (r.err) return r.err as never;
+    await deps.repo.setProjectRepo(r.project!.id, null);
+    return send(c, { project: await deps.repo.getProject(r.project!.id) });
+  });
+
   // ── API 문서 (RSSHub 와 같은 구성: /openapi.json + Scalar /reference) ──
   app.openAPIRegistry.registerComponent("securitySchemes", "bearerAuth", {
     type: "http",
@@ -410,6 +587,7 @@ export function createApp(deps: AppDeps) {
       { name: "Scan", description: "버전 점검 (비회원 가능, 저장하지 않음)" },
       { name: "Feed", description: "보안 권고·뉴스" },
       { name: "Projects", description: "회원 프로젝트 (GitHub 로그인)" },
+      { name: "GitHub", description: "GitHub App 레포 연결 (Contents·Metadata 읽기 권한만)" },
       { name: "System", description: "상태 확인·수집" },
     ],
   });

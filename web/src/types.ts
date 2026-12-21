@@ -65,9 +65,36 @@ export interface SourceInfo {
   lastError: string | null;
 }
 
+export interface ProjectRepo {
+  /** App 설치가 해제되면 null (동기화 멈춤) */
+  installationId: number | null;
+  repoId: number;
+  fullName: string;
+  branch: string;
+  path: string;
+  sha: string | null;
+  syncedAt: string | null;
+  error: string | null;
+}
+export interface GithubStatus {
+  enabled: boolean;
+  installUrl: string | null;
+  authorizeUrl: string | null;
+  installations: { installationId: number; accountLogin: string; accountType: string }[];
+}
+export interface GithubRepo {
+  installationId: number;
+  id: number;
+  fullName: string;
+  private: boolean;
+  defaultBranch: string;
+}
+
 export interface ProjectSummary {
   id: string;
   name: string;
+  /** 연결된 GitHub 레포 (없으면 직접 올린 프로젝트) */
+  repo?: ProjectRepo | null;
   /** 알림 메일 (null 이면 알림 꺼짐) */
   notifyEmail: string | null;
   updatedAt: string;

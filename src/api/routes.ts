@@ -1,7 +1,14 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
   CollectResponseSchema,
+  CreateFromRepoBodySchema,
   CreateProjectBodySchema,
+  GithubLinkBodySchema,
+  GithubLockfilesQuerySchema,
+  GithubLockfilesResponseSchema,
+  GithubReposResponseSchema,
+  GithubStatusResponseSchema,
+  RepoSyncResponseSchema,
   ErrorSchema,
   FeedQuerySchema,
   FeedResponseSchema,
@@ -177,4 +184,105 @@ export const recheckRoute = createRoute({
   description: "저장된 의존성으로 다시 점검 (확인 실패 재시도)",
   request: { params: ProjectIdParamSchema },
   responses: { 200: json(ProjectSaveResponseSchema.omit({ skipped: true }), "점검 결과"), 400: err("id 형식 오류 (uuid)"), 401: err("로그인 필요"), 404: err("없거나 남의 프로젝트"), 429: err("요청 제한 초과 (클라이언트별 분당 요청 수 또는 동시 점검 수). Retry-After 헤더 참고"), },
+});
+
+// ── GitHub 레포 연결 (GitHub App, 읽기 권한만) ──
+
+export const githubStatusRoute = createRoute({
+  method: "get",
+  path: "/api/github",
+  tags: ["GitHub"],
+  security: bearer,
+  description: "레포 연결 사용 가능 여부, App 설치 주소, 이 회원이 확인한 설치 목록",
+  responses: { 200: json(GithubStatusResponseSchema, "상태"), 401: err("로그인 필요") },
+});
+
+export const githubLinkRoute = createRoute({
+  method: "post",
+  path: "/api/github/link",
+  tags: ["GitHub"],
+  security: bearer,
+  description:
+    "App 설치(또는 연결 확인) 뒤 콜백의 code 로 설치를 확인한다. code → 사용자 토큰 → GitHub 사용자 id 가 로그인한 계정과 같을 때만 그 사용자가 접근할 수 있는 설치를 저장한다. 사용자 토큰은 바로 폐기한다.",
+  request: { body: { content: { "application/json": { schema: GithubLinkBodySchema } }, required: true } },
+  responses: {
+    200: json(GithubStatusResponseSchema, "확인된 설치"),
+    400: err("code 만료·사용됨"),
+    401: err("로그인 필요"),
+    403: err("로그인한 GitHub 계정과 설치한 계정이 다름"),
+    503: err("서버에 GitHub App 설정 없음"),
+  },
+});
+
+export const githubReposRoute = createRoute({
+  method: "get",
+  path: "/api/github/repos",
+  tags: ["GitHub"],
+  security: bearer,
+  description: "확인된 설치에서 고를 수 있는 레포 목록",
+  responses: { 200: json(GithubReposResponseSchema, "레포"), 401: err("로그인 필요"), 503: err("서버에 GitHub App 설정 없음") },
+});
+
+export const githubLockfilesRoute = createRoute({
+  method: "get",
+  path: "/api/github/lockfiles",
+  tags: ["GitHub"],
+  security: bearer,
+  description: "레포 기본 브랜치에서 package-lock.json 경로 찾기 (node_modules 제외, 최대 50개)",
+  request: { query: GithubLockfilesQuerySchema },
+  responses: {
+    200: json(GithubLockfilesResponseSchema, "경로"),
+    400: err("형식 오류"),
+    401: err("로그인 필요"),
+    403: err("이 회원이 확인하지 않은 설치"),
+    404: err("레포 없음"),
+    503: err("서버에 GitHub App 설정 없음"),
+  },
+});
+
+export const createFromRepoRoute = createRoute({
+  method: "post",
+  path: "/api/projects/from-repo",
+  tags: ["Projects", "GitHub"],
+  security: bearer,
+  description: "레포의 lock 파일로 프로젝트 만들기. 이후 push(웹훅)와 수집 때마다 lock 파일이 바뀌었으면 다시 점검한다.",
+  request: { body: { content: { "application/json": { schema: CreateFromRepoBodySchema } }, required: true } },
+  responses: {
+    201: json(ProjectSaveResponseSchema, "저장과 점검 결과"),
+    400: err("형식 오류"),
+    401: err("로그인 필요"),
+    403: err("이 회원이 확인하지 않은 설치"),
+    404: err("레포·파일 없음"),
+    422: err("lock 파일이 아님"),
+    429: err("요청 제한 초과"),
+    502: err("GitHub 에서 가져오지 못함"),
+    503: err("서버에 GitHub App 설정 없음"),
+  },
+});
+
+export const syncProjectRoute = createRoute({
+  method: "post",
+  path: "/api/projects/{id}/sync",
+  tags: ["Projects", "GitHub"],
+  security: bearer,
+  description: "연결된 레포에서 lock 파일을 지금 다시 가져와 점검 (바뀌지 않았어도 다시 점검)",
+  request: { params: ProjectIdParamSchema },
+  responses: {
+    200: json(RepoSyncResponseSchema, "결과"),
+    400: err("연결된 레포 없음"),
+    401: err("로그인 필요"),
+    404: err("없거나 남의 프로젝트"),
+    429: err("요청 제한 초과"),
+    503: err("서버에 GitHub App 설정 없음"),
+  },
+});
+
+export const unlinkRepoRoute = createRoute({
+  method: "delete",
+  path: "/api/projects/{id}/repo",
+  tags: ["Projects", "GitHub"],
+  security: bearer,
+  description: "레포 연결 끊기. 프로젝트와 점검 결과는 남고, 이후에는 lock 파일을 직접 올려야 한다.",
+  request: { params: ProjectIdParamSchema },
+  responses: { 200: json(z.object({ project: ProjectSchema }), "바뀐 프로젝트"), 401: err("로그인 필요"), 404: err("없거나 남의 프로젝트") },
 });

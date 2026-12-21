@@ -2,7 +2,9 @@ import sourcesConfig from "../config/sources.json";
 import { runCollector, type CollectorContext, type SourceConfig } from "./collectors";
 import type { Repo, SourceStatus } from "./db/repo";
 import { HttpError, type FetchLike } from "./http";
+import type { GitHubApp } from "./github";
 import { matchPendingAdvisories } from "./projects";
+import { syncLinkedRepos } from "./repoSync";
 import type { MailAdapter, ReportPolicy } from "./report/interfaces";
 import { sendPendingReports, type SendSummary } from "./report/reporter";
 
@@ -21,6 +23,8 @@ export interface CollectDeps {
   retryDelayMs?: number;
   /** 출처 ID 를 지정하면 주기와 상관없이 그 출처만 실행 */
   only?: string[];
+  /** 있으면 연결된 레포의 lock 파일이 바뀌었는지 확인한다 (웹훅을 놓친 경우 대비) */
+  github?: GitHubApp | null;
 }
 
 export interface SourceRunResult {
@@ -35,6 +39,7 @@ export interface CollectSummary {
   sources: SourceRunResult[];
   matching: { matched: number; reportsCreated: number; recomputed: number; pending: number; givenUp: number } | { error: string };
   reports: SendSummary | { error: string };
+  repos?: { checked: number; updated: number; failed: number } | { error: string };
 }
 
 /**
@@ -116,6 +121,16 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
     matching = { error: (e as Error).message };
   }
 
+  // 레포 동기화가 만든 보고도 이번에 보내도록 보고 발송 전에 한다
+  let repos: CollectSummary["repos"];
+  if (deps.github) {
+    try {
+      repos = await syncLinkedRepos({ repo: deps.repo, github: deps.github, fetch: deps.fetch });
+    } catch (e) {
+      repos = { error: (e as Error).message };
+    }
+  }
+
   let reports: CollectSummary["reports"];
   try {
     reports = await sendPendingReports(deps.repo, deps.mailAdapter ?? null, deps.reportPolicy ?? null, now);
@@ -123,5 +138,5 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
     reports = { error: (e as Error).message };
   }
 
-  return { startedAt: now.toISOString(), sources: results, matching, reports };
+  return { startedAt: now.toISOString(), sources: results, matching, reports, ...(repos ? { repos } : {}) };
 }

@@ -21,6 +21,9 @@ beforeAll(async () => {
   for (const f of ["0001_init.sql", "0002_advisory_match_queue.sql"]) {
     await db.exec(readFileSync(join(import.meta.dir, "..", "migrations", f), "utf8"));
   }
+  // 0005 는 auth.users 를 참조한다. Supabase 의 auth 스키마 대신 최소 테이블을 만든다
+  await db.exec("create schema auth; create table auth.users (id uuid primary key);");
+  await db.exec(readFileSync(join(import.meta.dir, "..", "migrations", "0005_github_repos.sql"), "utf8"));
   server = new PGLiteSocketServer({ db, port: PORT, host: "127.0.0.1" });
   await server.start();
   repo = new PgRepo(`postgres://postgres:postgres@127.0.0.1:${PORT}/postgres`, { max: 1 });
@@ -170,7 +173,29 @@ describe("PgRepo (실제 PostgreSQL)", () => {
     expect(await repo.listUnsentReports(5)).toEqual([]);
     expect([...(await repo.listAdvisoryMatches(userId))]).toEqual([]);
   });
-});
 
-// 사용하지 않는 import 경고 방지 (postgres 타입은 위에서 간접 사용)
-void postgres;
+  test("GitHub 설치 확인 기록과 레포 연결·동기화 기록", async () => {
+    const uid = "22222222-2222-2222-2222-222222222222";
+    await db.exec(`insert into auth.users (id) values ('${uid}')`);
+    await repo.replaceGithubInstallations(uid, [{ installationId: 7, accountLogin: "me", accountType: "User" }, { installationId: 9, accountLogin: "org", accountType: "Organization" }]);
+    await repo.replaceGithubInstallations(uid, [{ installationId: 7, accountLogin: "me", accountType: "User" }]);
+    expect(await repo.listGithubInstallations(uid)).toEqual([{ installationId: 7, accountLogin: "me", accountType: "User" }]);
+
+    const p = await repo.createProject({ userId: uid, name: "gh", notifyEmail: null });
+    expect(p.repo).toBeNull();
+    await repo.setProjectRepo(p.id, { installationId: 7, repoId: 100, fullName: "me/app", branch: "main", path: "package-lock.json" });
+    await repo.recordRepoSync(p.id, { sha: "s1", at: "2026-12-21T00:00:00.000Z", error: null });
+    await repo.recordRepoSync(p.id, { at: "2026-12-21T01:00:00.000Z", error: "boom" });
+    const got = (await repo.getProject(p.id))!;
+    expect(got.repo).toEqual({ installationId: 7, repoId: 100, fullName: "me/app", branch: "main", path: "package-lock.json", sha: "s1", syncedAt: "2026-12-21T01:00:00.000Z", error: "boom" });
+    expect((await repo.listLinkedProjects({ limit: 5, installationId: 7, repoId: 100 })).map((x) => x.id)).toEqual([p.id]);
+    expect(await repo.listLinkedProjects({ limit: 5, repoId: 101 })).toEqual([]);
+
+    await repo.removeGithubInstallation(7, "해제됨");
+    expect(await repo.listGithubInstallations(uid)).toEqual([]);
+    expect((await repo.getProject(p.id))!.repo).toMatchObject({ installationId: null, error: "해제됨", repoId: 100 });
+    expect(await repo.listLinkedProjects({ limit: 5 })).toEqual([]);
+    await repo.setProjectRepo(p.id, null);
+    expect((await repo.getProject(p.id))!.repo).toBeNull();
+  });
+});

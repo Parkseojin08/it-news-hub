@@ -84,3 +84,26 @@ GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `htt
 - 둘 중 하나라도 없으면 메일을 보내지 않고 `report_log` 에 pending 으로만 남긴다. 키를 넣은 뒤에는 7일 이내 기록만 보낸다.
 - 보고 방식: 수집할 때마다 받는 사람별로 한 통에 묶어 보낸다 (`src/report/policy.ts`). 실패하면 다음 수집 때 한 번 더 보낸다.
 - 무료 한도: 하루 100통, 월 3,000통.
+
+## 8. GitHub 레포 연결 (GitHub App)
+
+내 프로젝트를 레포의 `package-lock.json` 과 이어 두면 push 할 때마다(웹훅) 다시 점검한다. 웹훅을 놓쳐도 수집 때마다 blob sha 를 비교해 따라잡는다.
+
+**App 설정** (GitHub → Settings → Developer settings → GitHub Apps)
+
+- Callback URL: `https://it-news-hub-pi.vercel.app/github-callback.html`
+- "Request user authorization (OAuth) during installation": 켬. 설치가 끝나면 콜백으로 `code` 가 온다
+- Webhook URL: `https://it-news-hub-api.onrender.com/api/github/webhook`, Webhook secret 설정
+- 권한: Repository → Contents: Read-only, Metadata: Read-only. 그 밖에는 없음
+- 이벤트 구독: Push
+- 설치 가능 범위: Any account
+
+**Render 환경 변수**: `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID` (비밀 아님), `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET` (비밀, 사용자가 넣는다). 앞의 넷 중 하나라도 없으면 레포 연결은 꺼지고 화면에도 나오지 않는다.
+
+**보안 설계**
+
+- 설치 확인: 돌아올 때 주소의 `installation_id` 는 바꿔 넣을 수 있어 쓰지 않는다. `code` 를 사용자 토큰으로 바꾸고 `GET /user` 의 id 가 로그인한 Supabase 계정의 GitHub id(`identities.identity_data.provider_id`)와 같을 때만, `GET /user/installations` 결과를 그 회원의 설치로 저장한다. 사용자 토큰은 확인 직후 폐기한다.
+- 레포 API 는 저장한 설치에 대해서만 부른다. 설치 토큰(1시간)은 메모리에만 둔다.
+- 콜백은 앱 밖의 정적 페이지(`web/public/github-callback.html`)가 받는다. `?code=` 를 Supabase 로그인 응답으로 오해하지 않게 하기 위해서다.
+- 저장하는 것: 설치 id·계정 이름, 레포 id·이름·브랜치·경로, 마지막 blob sha. lock 파일 내용은 저장하지 않는다 (의존성 이름·버전만, 기존과 같다).
+- 웹훅은 `X-Hub-Signature-256` 을 확인한다. 설치 해제(`installation.deleted`)를 받으면 연결된 프로젝트의 동기화를 멈추고 이유를 남긴다.

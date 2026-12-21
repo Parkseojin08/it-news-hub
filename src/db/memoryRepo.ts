@@ -2,7 +2,9 @@ import { normalizeLink } from "../feedParser";
 import type { FeedItem, KevEntry, PackageRef } from "../types";
 import { isAfter, sortAtOf, typeRank, type FeedCursor } from "./repo";
 import type {
+  GithubInstallationRow,
   Project,
+  ProjectRepoLink,
   ReportRecord,
   ReportState,
   Repo,
@@ -23,6 +25,8 @@ export class MemoryRepo implements Repo {
   /** 권고 id → 대조 대기 상태 */
   pendingMatch = new Map<number, { pending: boolean; attempts: number }>();
   reports: ReportRecord[] = [];
+  /** user_id → 확인된 App 설치 */
+  ghInstalls = new Map<string, GithubInstallationRow[]>();
   /** 쓰기 호출 기록 (비회원 데이터 미저장 테스트용) */
   writes: string[] = [];
   private seq = 1;
@@ -91,7 +95,7 @@ export class MemoryRepo implements Repo {
   async createProject(p: { userId: string; name: string; notifyEmail: string | null }) {
     this.writes.push("createProject");
     const id = crypto.randomUUID();
-    const proj: Project = { id, ...p, createdAt: this.now(), updatedAt: this.now() };
+    const proj: Project = { id, ...p, createdAt: this.now(), updatedAt: this.now(), repo: null };
     this.projects.set(id, proj);
     return proj;
   }
@@ -117,6 +121,38 @@ export class MemoryRepo implements Repo {
     if (patch.notifyEmail !== undefined) p.notifyEmail = patch.notifyEmail;
     p.updatedAt = this.now();
     return { ...p };
+  }
+  async replaceGithubInstallations(userId: string, list: GithubInstallationRow[]) {
+    this.writes.push("replaceGithubInstallations");
+    this.ghInstalls.set(userId, list.map((x) => ({ ...x })));
+  }
+  async listGithubInstallations(userId: string) {
+    return [...(this.ghInstalls.get(userId) ?? [])].sort((a, b) => a.installationId - b.installationId);
+  }
+  async removeGithubInstallation(installationId: number, reason: string) {
+    this.writes.push("removeGithubInstallation");
+    for (const [u, list] of this.ghInstalls) this.ghInstalls.set(u, list.filter((x) => x.installationId !== installationId));
+    for (const p of this.projects.values()) {
+      if (p.repo?.installationId === installationId) p.repo = { ...p.repo, installationId: null, error: reason };
+    }
+  }
+  async setProjectRepo(projectId: string, link: Omit<ProjectRepoLink, "sha" | "syncedAt" | "error"> | null) {
+    this.writes.push("setProjectRepo");
+    const p = this.projects.get(projectId);
+    if (p) p.repo = link ? { ...link, sha: null, syncedAt: null, error: null } : null;
+  }
+  async recordRepoSync(projectId: string, r: { sha?: string; at: string; error: string | null }) {
+    this.writes.push("recordRepoSync");
+    const p = this.projects.get(projectId);
+    if (p?.repo) p.repo = { ...p.repo, sha: r.sha ?? p.repo.sha, syncedAt: r.at, error: r.error };
+  }
+  async listLinkedProjects(q: { limit: number; installationId?: number; repoId?: number }) {
+    return [...this.projects.values()]
+      .filter((p) => p.repo && p.repo.installationId !== null)
+      .filter((p) => (q.installationId === undefined || p.repo!.installationId === q.installationId) && (q.repoId === undefined || p.repo!.repoId === q.repoId))
+      .sort((a, b) => (a.repo!.syncedAt ?? "") < (b.repo!.syncedAt ?? "") ? -1 : 1)
+      .slice(0, q.limit)
+      .map((p) => ({ ...p, repo: { ...p.repo! } }));
   }
   async replaceDependencies(projectId: string, deps: PackageRef[]) {
     this.writes.push("replaceDependencies");

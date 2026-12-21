@@ -1,6 +1,6 @@
 import { createClient, type Session } from "@supabase/supabase-js";
 import { friendlyError, parsePkgList } from "./lib";
-import type { FeedItem, PackageResult, Pkg, ProjectSaveResponse, ProjectSummary, ReportList, SourceInfo } from "./types";
+import type { FeedItem, GithubRepo, GithubStatus, PackageResult, Pkg, ProjectSaveResponse, ProjectSummary, ReportList, SourceInfo } from "./types";
 export type { FeedItem, PackageResult, Pkg, ReportList, SourceInfo, Vuln } from "./types";
 
 const API = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
@@ -70,6 +70,17 @@ export const api = {
   updateProject: (id: string, patch: { name?: string; notify?: boolean }) =>
     call<{ project: ProjectSummary }>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   reports: (id: string) => call<ReportList>(`/api/projects/${id}/reports`),
+  // GitHub 레포 연결
+  github: () => call<GithubStatus>("/api/github"),
+  githubLink: (code: string) => call<GithubStatus>("/api/github/link", { method: "POST", body: JSON.stringify({ code }) }),
+  githubRepos: () => call<{ repos: GithubRepo[]; failed: string[] }>("/api/github/repos"),
+  githubLockfiles: (installationId: number, repoId: number) =>
+    call<{ repo: GithubRepo; paths: string[]; truncated: boolean }>(`/api/github/lockfiles?installationId=${installationId}&repoId=${repoId}`),
+  createFromRepo: (body: { installationId: number; repoId: number; path: string; name?: string }) =>
+    call<ProjectSaveResponse>("/api/projects/from-repo", { method: "POST", body: JSON.stringify(body) }),
+  syncProject: (id: string) =>
+    call<{ project: ProjectSummary; outcome: "updated" | "unchanged" | "busy" | "error"; error: string | null }>(`/api/projects/${id}/sync`, { method: "POST" }),
+  unlinkRepo: (id: string) => call<{ project: ProjectSummary }>(`/api/projects/${id}/repo`, { method: "DELETE" }),
 };
 
 // 비회원 의존성 목록은 브라우저에만 저장한다

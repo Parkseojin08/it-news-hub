@@ -3,6 +3,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 export interface AuthUser {
   id: string;
   email: string | null;
+  /** GitHub 로그인 계정의 숫자 id (레포 연결 때 GitHub 사용자와 같은 사람인지 확인한다) */
+  githubId?: string | null;
 }
 
 /** Authorization: Bearer <Supabase access token> 을 검증한다. 로그인은 웹에서 Supabase Auth(GitHub)로 한다. */
@@ -15,7 +17,9 @@ export function supabaseAuthenticator(url: string, anonKey: string): Authenticat
   return async (token) => {
     const { data, error } = await client.auth.getUser(token);
     if (error || !data.user) return null;
-    return { id: data.user.id, email: data.user.email ?? null };
+    const gh = data.user.identities?.find((i) => i.provider === "github");
+    const ghId = gh ? (gh.identity_data?.provider_id ?? gh.identity_data?.sub ?? gh.id) : null;
+    return { id: data.user.id, email: data.user.email ?? null, githubId: ghId == null ? null : String(ghId) };
   };
 }
 

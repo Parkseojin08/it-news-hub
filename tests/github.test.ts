@@ -1,0 +1,280 @@
+import { describe, expect, test } from "bun:test";
+import { createHmac, createVerify, generateKeyPairSync } from "node:crypto";
+import { createApp } from "../src/app";
+import { MemoryRepo } from "../src/db/memoryRepo";
+import { GitHubApp, isLockPath, verifyWebhookSignature } from "../src/github";
+import { fakeVuln, json, mockFetch, npmDoc, npmRoute, osvRoute, type Route } from "./helpers";
+
+const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const PEM = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+const WEBHOOK_SECRET = "hook-secret";
+const USER = "11111111-1111-1111-1111-111111111111";
+
+const lockText = (deps: Record<string, string>) =>
+  JSON.stringify({
+    name: "app",
+    lockfileVersion: 3,
+    packages: {
+      "": { name: "app", dependencies: Object.fromEntries(Object.keys(deps).map((n) => [n, "^1.0.0"])) },
+      ...Object.fromEntries(Object.entries(deps).map(([n, v]) => [`node_modules/${n}`, { version: v }])),
+    },
+  });
+
+/** 가짜 GitHub. file 을 바꾸면 sha 도 바뀐다 */
+function fakeGithub() {
+  const state = { file: lockText({ a: "1.0.0" }), sha: "s1", revoked: [] as string[], rawReads: 0, ghUserId: 42 };
+  const route: Route = (url, init) => {
+    const method = init?.method ?? "GET";
+    const auth = (init?.headers as Record<string, string> | undefined)?.authorization ?? "";
+    const accept = (init?.headers as Record<string, string> | undefined)?.accept ?? "";
+    if (url === "https://github.com/login/oauth/access_token") {
+      const code = new URLSearchParams(String(init?.body)).get("code");
+      return code === "good" ? json({ access_token: "ghu_user", token_type: "bearer" }) : json({ error: "bad_verification_code" });
+    }
+    if (!url.startsWith("https://api.github.com/")) return undefined;
+    const path = url.slice("https://api.github.com".length);
+    if (path === "/user") return auth === "Bearer ghu_user" ? json({ id: state.ghUserId, login: "me" }) : json({}, 401);
+    if (path.startsWith("/user/installations")) return json({ total_count: 1, installations: [{ id: 7, account: { login: "me", type: "User" } }] });
+    if (method === "DELETE" && path.startsWith("/applications/")) {
+      state.revoked.push(JSON.parse(String(init?.body)).access_token);
+      return new Response(null, { status: 204 });
+    }
+    if (method === "POST" && path === "/app/installations/7/access_tokens") {
+      if (!auth.startsWith("Bearer ey")) return json({}, 401);
+      return json({ token: "ghs_inst", expires_at: new Date(Date.now() + 3600_000).toISOString() });
+    }
+    if (method === "POST" && path.startsWith("/app/installations/")) return json({ message: "Not Found" }, 404);
+    if (auth !== "Bearer ghs_inst") return json({}, 401);
+    if (path.startsWith("/installation/repositories")) return json({ repositories: [{ id: 100, full_name: "me/app", private: true, default_branch: "main" }] });
+    if (path === "/repositories/100") return json({ id: 100, full_name: "me/app", private: true, default_branch: "main" });
+    if (path.startsWith("/repositories/100/git/trees/main")) {
+      return json({
+        truncated: false,
+        tree: [
+          { path: "package-lock.json", type: "blob" },
+          { path: "packages/web/package-lock.json", type: "blob" },
+          { path: "node_modules/x/package-lock.json", type: "blob" },
+          { path: "README.md", type: "blob" },
+        ],
+      });
+    }
+    if (path.startsWith("/repositories/100/contents/package-lock.json?ref=main")) {
+      if (accept === "application/vnd.github.raw+json") {
+        state.rawReads++;
+        return new Response(state.file, { status: 200 });
+      }
+      return json({ type: "file", sha: state.sha, size: state.file.length });
+    }
+    if (path.startsWith("/repositories/")) return json({ message: "Not Found" }, 404);
+    return undefined;
+  };
+  return { state, route };
+}
+
+function setup(opts: { githubId?: string | null } = {}) {
+  const repo = new MemoryRepo();
+  const gh = fakeGithub();
+  const fetch = mockFetch(
+    gh.route,
+    osvRoute({ "a@1.0.0": ["GHSA-a"] }, { "GHSA-a": fakeVuln("GHSA-a", "a", ["1.0.1"], { label: "HIGH" }) }),
+    npmRoute({ a: npmDoc(["1.0.0", "1.0.1"], "1.0.1") }),
+  );
+  const github = new GitHubApp({ slug: "it-news-hub", clientId: "Iv1.test", clientSecret: "cs", privateKey: PEM, webhookSecret: WEBHOOK_SECRET }, fetch);
+  const tasks: Promise<unknown>[] = [];
+  const app = createApp({
+    repo,
+    fetch,
+    github,
+    defer: (t) => tasks.push(t),
+    env: { COLLECT_TOKEN: "secret-token" },
+    authenticate: async (t) =>
+      t === "good" ? { id: USER, email: "dev@example.com", githubId: opts.githubId === undefined ? "42" : opts.githubId } : null,
+  });
+  return { repo, app, gh, tasks, fetch };
+}
+
+const auth = { authorization: "Bearer good" };
+const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = auth) =>
+  new Request(`http://local${path}`, {
+    method,
+    headers: { "content-type": "application/json", ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+const signed = (event: string, payload: unknown) => {
+  const body = JSON.stringify(payload);
+  return new Request("http://local/api/github/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-github-event": event,
+      "x-hub-signature-256": "sha256=" + createHmac("sha256", WEBHOOK_SECRET).update(body).digest("hex"),
+    },
+    body,
+  });
+};
+
+async function linkAndCreate(s: ReturnType<typeof setup>) {
+  expect((await s.app.fetch(call("POST", "/api/github/link", { code: "good" }))).status).toBe(200);
+  const r = await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, path: "package-lock.json" }));
+  expect(r.status).toBe(201);
+  return ((await r.json()) as any).project;
+}
+
+describe("GitHub App 기본 도구", () => {
+  test("App JWT: RS256, iss = Client ID, 만료 10분 안", () => {
+    const app = new GitHubApp({ slug: "s", clientId: "Iv1.test", clientSecret: "x", privateKey: PEM, webhookSecret: null }, mockFetch(), () => 1_800_000_000_000);
+    const [h, p, sig] = app.appJwt().split(".");
+    expect(JSON.parse(Buffer.from(h!, "base64url").toString())).toEqual({ alg: "RS256", typ: "JWT" });
+    const claims = JSON.parse(Buffer.from(p!, "base64url").toString());
+    expect(claims.iss).toBe("Iv1.test");
+    expect(claims.exp - claims.iat).toBeLessThanOrEqual(600);
+    expect(claims.iat).toBeLessThan(1_800_000_000);
+    expect(createVerify("RSA-SHA256").update(`${h}.${p}`).verify(publicKey, Buffer.from(sig!, "base64url"))).toBe(true);
+  });
+
+  test("웹훅 서명 확인", () => {
+    const body = '{"a":1}';
+    const good = "sha256=" + createHmac("sha256", "k").update(body).digest("hex");
+    expect(verifyWebhookSignature("k", body, good)).toBe(true);
+    expect(verifyWebhookSignature("k", body + " ", good)).toBe(false);
+    expect(verifyWebhookSignature("other", body, good)).toBe(false);
+    expect(verifyWebhookSignature("k", body, undefined)).toBe(false);
+  });
+
+  test("lock 파일 경로 검증", () => {
+    expect(isLockPath("package-lock.json")).toBe(true);
+    expect(isLockPath("packages/web/package-lock.json")).toBe(true);
+    for (const bad of ["../package-lock.json", "/package-lock.json", "a//package-lock.json", "node_modules/x/package-lock.json", "package.json", "a\\package-lock.json", "./package-lock.json"]) {
+      expect(isLockPath(bad)).toBe(false);
+    }
+  });
+});
+
+describe("설치 확인 (installation_id 를 믿지 않는다)", () => {
+  test("로그인한 계정과 다른 GitHub 계정으로 승인하면 저장하지 않고, 사용자 토큰은 폐기한다", async () => {
+    const s = setup();
+    s.gh.state.ghUserId = 999;
+    const r = await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));
+    expect(r.status).toBe(403);
+    expect(await s.repo.listGithubInstallations(USER)).toEqual([]);
+    expect(s.gh.state.revoked).toEqual(["ghu_user"]);
+  });
+
+  test("같은 계정이면 접근 가능한 설치를 저장하고 토큰은 폐기한다", async () => {
+    const s = setup();
+    const r = await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));
+    expect(r.status).toBe(200);
+    const j = (await r.json()) as any;
+    expect(j.installations).toEqual([{ installationId: 7, accountLogin: "me", accountType: "User" }]);
+    expect(j.installUrl).toBe("https://github.com/apps/it-news-hub/installations/new");
+    expect(s.gh.state.revoked).toEqual(["ghu_user"]);
+  });
+
+  test("만료된 code, GitHub 로그인이 아닌 계정, 로그인 없음", async () => {
+    expect((await setup().app.fetch(call("POST", "/api/github/link", { code: "old" }))).status).toBe(400);
+    expect((await setup({ githubId: null }).app.fetch(call("POST", "/api/github/link", { code: "good" }))).status).toBe(403);
+    expect((await setup().app.fetch(call("GET", "/api/github/repos", undefined, {}))).status).toBe(401);
+  });
+
+  test("확인하지 않은 설치로는 레포를 읽거나 프로젝트를 만들 수 없다", async () => {
+    const s = setup();
+    await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));
+    expect((await s.app.fetch(call("GET", "/api/github/lockfiles?installationId=8&repoId=100"))).status).toBe(403);
+    expect((await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 8, repoId: 100, path: "package-lock.json" }))).status).toBe(403);
+  });
+});
+
+describe("레포에서 프로젝트 만들기와 동기화", () => {
+  test("레포 목록과 lock 파일 경로 (node_modules 제외)", async () => {
+    const s = setup();
+    await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));
+    const repos = (await (await s.app.fetch(call("GET", "/api/github/repos"))).json()) as any;
+    expect(repos.repos.map((r: any) => r.fullName)).toEqual(["me/app"]);
+    const lf = (await (await s.app.fetch(call("GET", "/api/github/lockfiles?installationId=7&repoId=100"))).json()) as any;
+    expect(lf.paths).toEqual(["package-lock.json", "packages/web/package-lock.json"]);
+    expect(lf.repo.defaultBranch).toBe("main");
+  });
+
+  test("경로 검증과 프로젝트 생성: 레포 이름이 기본 이름, 점검 결과 저장", async () => {
+    const s = setup();
+    await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));
+    expect((await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, path: "../package-lock.json" }))).status).toBe(400);
+    const r = await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, path: "package-lock.json" }));
+    expect(r.status).toBe(201);
+    const j = (await r.json()) as any;
+    expect(j.project.name).toBe("app");
+    expect(j.project.repo).toMatchObject({ fullName: "me/app", branch: "main", path: "package-lock.json", sha: "s1", error: null });
+    expect(j.statuses).toEqual([{ name: "a", version: "1.0.0", status: "change_required" }]);
+  });
+
+  test("수집 때: sha 가 같으면 내용을 받지 않고, 바뀌면 다시 점검해 해결됨으로", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    const reads = s.gh.state.rawReads;
+    const c1 = (await (await s.app.fetch(call("POST", "/api/collect", undefined, { "x-collect-token": "secret-token" }))).json()) as any;
+    expect(c1.repos).toEqual({ checked: 1, updated: 0, failed: 0 });
+    expect(s.gh.state.rawReads).toBe(reads);
+
+    s.gh.state.file = lockText({ a: "1.0.1" });
+    s.gh.state.sha = "s2";
+    const c2 = (await (await s.app.fetch(call("POST", "/api/collect", undefined, { "x-collect-token": "secret-token" }))).json()) as any;
+    expect(c2.repos).toEqual({ checked: 1, updated: 1, failed: 0 });
+    expect((await s.repo.getProject(p.id))!.repo!.sha).toBe("s2");
+    const rows = await s.repo.getCheckResults(p.id);
+    expect(rows.map((x) => [x.packageName, x.installedVersion, x.status])).toEqual([["a", "1.0.1", "resolved"]]);
+  });
+
+  test("지금 다시 가져오기, 오류 기록, 연결 끊기", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    const ok = (await (await s.app.fetch(call("POST", `/api/projects/${p.id}/sync`))).json()) as any;
+    expect(ok.outcome).toBe("updated");
+
+    s.repo.projects.get(p.id)!.repo!.repoId = 101; // 레포가 App 선택에서 빠진 경우
+    const bad = (await (await s.app.fetch(call("POST", `/api/projects/${p.id}/sync`))).json()) as any;
+    expect(bad.outcome).toBe("error");
+    expect(bad.project.repo.error).toContain("찾지 못했습니다");
+
+    const un = (await (await s.app.fetch(call("DELETE", `/api/projects/${p.id}/repo`))).json()) as any;
+    expect(un.project.repo).toBeNull();
+    expect((await s.app.fetch(call("POST", `/api/projects/${p.id}/sync`))).status).toBe(400);
+  });
+});
+
+describe("웹훅", () => {
+  test("서명이 틀리면 401, 설정이 없으면 503", async () => {
+    const s = setup();
+    const req = new Request("http://local/api/github/webhook", { method: "POST", headers: { "x-github-event": "push", "x-hub-signature-256": "sha256=00" }, body: "{}" });
+    expect((await s.app.fetch(req)).status).toBe(401);
+    const noHook = createApp({ repo: new MemoryRepo(), fetch: mockFetch(), github: null, env: {}, authenticate: null });
+    expect((await noHook.fetch(signed("ping", {}))).status).toBe(503);
+  });
+
+  test("push 가 lock 파일을 바꾸면 응답 뒤에 다시 점검한다. 다른 파일·브랜치면 하지 않는다", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    s.gh.state.file = lockText({ a: "1.0.1" });
+    s.gh.state.sha = "s2";
+    const other = await s.app.fetch(signed("push", { ref: "refs/heads/main", installation: { id: 7 }, repository: { id: 100 }, commits: [{ modified: ["README.md"] }] }));
+    expect(((await other.json()) as any).queued).toBe(0);
+    const branch = await s.app.fetch(signed("push", { ref: "refs/heads/dev", installation: { id: 7 }, repository: { id: 100 }, commits: [{ modified: ["package-lock.json"] }] }));
+    expect(((await branch.json()) as any).queued).toBe(0);
+
+    const r = await s.app.fetch(signed("push", { ref: "refs/heads/main", installation: { id: 7 }, repository: { id: 100 }, commits: [{ modified: ["package-lock.json"] }] }));
+    expect(r.status).toBe(202);
+    expect(((await r.json()) as any).queued).toBe(1);
+    await Promise.all(s.tasks);
+    expect((await s.repo.getProject(p.id))!.repo!.sha).toBe("s2");
+  });
+
+  test("App 설치를 해제하면 동기화를 멈추고 이유를 남긴다", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    await s.app.fetch(signed("installation", { action: "deleted", installation: { id: 7 } }));
+    const after = (await s.repo.getProject(p.id))!;
+    expect(after.repo!.installationId).toBeNull();
+    expect(after.repo!.error).toContain("해제");
+    expect(await s.repo.listGithubInstallations(USER)).toEqual([]);
+    expect(await s.repo.listLinkedProjects({ limit: 10 })).toEqual([]);
+  });
+});

@@ -28,6 +28,18 @@ export interface SourceStatus {
   lastError: string | null;
 }
 
+/** 프로젝트에 연결된 GitHub 레포. lock 파일 내용은 저장하지 않고 위치와 마지막으로 읽은 blob sha 만 둔다 */
+export interface ProjectRepoLink {
+  installationId: number | null; // App 설치가 해제되면 null (동기화 멈춤)
+  repoId: number;
+  fullName: string;
+  branch: string;
+  path: string;
+  sha: string | null;
+  syncedAt: string | null;
+  error: string | null;
+}
+
 export interface Project {
   id: string;
   userId: string;
@@ -35,6 +47,13 @@ export interface Project {
   notifyEmail: string | null;
   createdAt: string;
   updatedAt: string;
+  repo: ProjectRepoLink | null;
+}
+
+export interface GithubInstallationRow {
+  installationId: number;
+  accountLogin: string;
+  accountType: string;
 }
 
 export interface StoredCheckResult {
@@ -104,6 +123,19 @@ export interface Repo {
   /** 이름·알림 메일 바꾸기 (주지 않은 값은 그대로). 없는 프로젝트면 null */
   updateProject(id: string, patch: { name?: string; notifyEmail?: string | null }): Promise<Project | null>;
   replaceDependencies(projectId: string, deps: PackageRef[]): Promise<void>;
+
+  // GitHub 레포 연결
+  /** 이 회원의 설치 목록을 GitHub 에서 확인한 목록으로 바꾼다 */
+  replaceGithubInstallations(userId: string, list: GithubInstallationRow[]): Promise<void>;
+  listGithubInstallations(userId: string): Promise<GithubInstallationRow[]>;
+  /** App 설치 해제 (웹훅): 확인 기록을 지우고 연결된 프로젝트의 동기화를 멈춘다 */
+  removeGithubInstallation(installationId: number, reason: string): Promise<void>;
+  /** 레포 연결·해제 (null 이면 해제) */
+  setProjectRepo(projectId: string, link: Omit<ProjectRepoLink, "sha" | "syncedAt" | "error"> | null): Promise<void>;
+  /** 동기화 결과 기록. sha 를 주지 않으면 그대로 둔다 */
+  recordRepoSync(projectId: string, r: { sha?: string; at: string; error: string | null }): Promise<void>;
+  /** 동기화할 연결 프로젝트 (오래 확인하지 않은 것부터). 레포를 주면 그 레포만 */
+  listLinkedProjects(q: { limit: number; installationId?: number; repoId?: number }): Promise<Project[]>;
   getDependencies(projectId: string): Promise<PackageRef[]>;
   /** 패키지 이름으로 해당 패키지를 쓰는 회원 프로젝트 찾기 */
   findProjectsUsingPackages(names: string[]): Promise<{ projectId: string; name: string; version: string }[]>;

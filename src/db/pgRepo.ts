@@ -2,7 +2,7 @@ import postgres from "postgres";
 import { normalizeLink } from "../feedParser";
 import type { FeedItem, KevEntry, PackageRef } from "../types";
 import { isAfter, sortAtOf, typeRank, type FeedCursor } from "./repo";
-import type { Project, ReportRecord, ReportState, Repo, SourceStatus, StoredCheckResult, StoredFeedItem } from "./repo";
+import type { GithubInstallationRow, Project, ProjectRepoLink, ReportRecord, ReportState, Repo, SourceStatus, StoredCheckResult, StoredFeedItem } from "./repo";
 
 const iso = (d: Date | string | null): string | null => (d === null ? null : new Date(d).toISOString());
 
@@ -171,7 +171,64 @@ export class PgRepo implements Repo {
   }
 
   private mapProject(r: any): Project {
-    return { id: r.id, userId: r.user_id, name: r.name, notifyEmail: r.notify_email, createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)! };
+    const repo: ProjectRepoLink | null =
+      r.repo_id == null
+        ? null
+        : {
+            installationId: r.repo_installation_id == null ? null : Number(r.repo_installation_id),
+            repoId: Number(r.repo_id),
+            fullName: r.repo_full_name,
+            branch: r.repo_branch,
+            path: r.lock_path,
+            sha: r.lock_sha ?? null,
+            syncedAt: iso(r.synced_at),
+            error: r.sync_error ?? null,
+          };
+    return { id: r.id, userId: r.user_id, name: r.name, notifyEmail: r.notify_email, createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)!, repo };
+  }
+  async replaceGithubInstallations(userId: string, list: GithubInstallationRow[]) {
+    await this.sql.begin(async (tx) => {
+      await tx`delete from github_installations where user_id = ${userId}`;
+      for (const x of list) {
+        await tx`insert into github_installations (installation_id, user_id, account_login, account_type)
+          values (${x.installationId}, ${userId}, ${x.accountLogin}, ${x.accountType}) on conflict do nothing`;
+      }
+    });
+  }
+  async listGithubInstallations(userId: string) {
+    const rows = await this.sql`select * from github_installations where user_id = ${userId} order by installation_id`;
+    return rows.map((r) => ({ installationId: Number(r.installation_id), accountLogin: r.account_login, accountType: r.account_type }));
+  }
+  async removeGithubInstallation(installationId: number, reason: string) {
+    await this.sql.begin(async (tx) => {
+      await tx`delete from github_installations where installation_id = ${installationId}`;
+      await tx`update projects set repo_installation_id = null, sync_error = ${reason} where repo_installation_id = ${installationId}`;
+    });
+  }
+  async setProjectRepo(projectId: string, link: Omit<ProjectRepoLink, "sha" | "syncedAt" | "error"> | null) {
+    if (!link) {
+      await this.sql`update projects set repo_installation_id = null, repo_id = null, repo_full_name = null, repo_branch = null,
+        lock_path = null, lock_sha = null, synced_at = null, sync_error = null, updated_at = now() where id = ${projectId}`;
+      return;
+    }
+    await this.sql`update projects set repo_installation_id = ${link.installationId}, repo_id = ${link.repoId}, repo_full_name = ${link.fullName},
+      repo_branch = ${link.branch}, lock_path = ${link.path}, lock_sha = null, synced_at = null, sync_error = null, updated_at = now()
+      where id = ${projectId}`;
+  }
+  async recordRepoSync(projectId: string, r: { sha?: string; at: string; error: string | null }) {
+    await this.sql`update projects set lock_sha = coalesce(${r.sha ?? null}, lock_sha), synced_at = ${r.at}, sync_error = ${r.error}
+      where id = ${projectId} and repo_id is not null`;
+  }
+  async listLinkedProjects(q: { limit: number; installationId?: number; repoId?: number }) {
+    const inst = q.installationId ?? null;
+    const rid = q.repoId ?? null;
+    const rows = await this.sql`select * from projects
+      where repo_id is not null and repo_installation_id is not null
+        and (${inst}::bigint is null or repo_installation_id = ${inst})
+        and (${rid}::bigint is null or repo_id = ${rid})
+      order by synced_at asc nulls first, id
+      limit ${q.limit}`;
+    return rows.map((r) => this.mapProject(r));
   }
   async createProject(p: { userId: string; name: string; notifyEmail: string | null }) {
     const [r] = await this.sql`insert into projects (user_id, name, notify_email) values (${p.userId}, ${p.name}, ${p.notifyEmail}) returning *`;

@@ -301,6 +301,21 @@ describe("레포 하나 = 프로젝트 하나, 그 안의 lock 파일 여러 개
     expect((await rowsOf(s, p.id)).map((r) => r[0])).toEqual(["a@1.0.0", "a@1.0.1", "b@2.0.0"]);
   });
 
+  test("묶을 파일 바꾸기: 예시 lock 을 빼면 그 파일에만 있던 패키지가 빠지고 바로 다시 점검한다", async () => {
+    const s = setup();
+    await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));
+    const created = (await (
+      await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, paths: ["package-lock.json", "tests/fixtures/package-lock.json"] }))
+    ).json()) as any;
+    s.gh.state.files["package-lock.json"] = { text: lockText({ a: "1.0.1" }), sha: "s2" };
+    const id = created.project.id;
+    expect((await s.app.fetch(call("PUT", `/api/projects/${id}/repo`, { paths: ["../x/package-lock.json"] }))).status).toBe(400);
+    const r = (await (await s.app.fetch(call("PUT", `/api/projects/${id}/repo`, { paths: ["package-lock.json"] }))).json()) as any;
+    expect(r.outcome).toBe("updated");
+    expect(r.project.repo.files.map((f: any) => f.path)).toEqual(["package-lock.json"]);
+    expect(await rowsOf(s, id)).toEqual([["a@1.0.1", "resolved", "package-lock.json"]]);
+  });
+
   test("지금 다시 가져오기, 레포 오류 기록, 연결 끊기", async () => {
     const s = setup();
     const p = await linkAndCreate(s);

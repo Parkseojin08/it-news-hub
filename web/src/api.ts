@@ -80,6 +80,11 @@ export const api = {
     call<ProjectSaveResponse>("/api/projects/from-repo", { method: "POST", body: JSON.stringify(body) }),
   syncProject: (id: string) =>
     call<{ project: ProjectSummary; outcome: "updated" | "unchanged" | "busy" | "error"; error: string | null }>(`/api/projects/${id}/sync`, { method: "POST" }),
+  updateRepoFiles: (id: string, paths: string[]) =>
+    call<{ project: ProjectSummary; outcome: "updated" | "unchanged" | "busy" | "error"; error: string | null }>(`/api/projects/${id}/repo`, {
+      method: "PUT",
+      body: JSON.stringify({ paths }),
+    }),
   unlinkRepo: (id: string) => call<{ project: ProjectSummary }>(`/api/projects/${id}/repo`, { method: "DELETE" }),
 };
 

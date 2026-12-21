@@ -57,7 +57,15 @@ export interface FixPlan {
   fixable: number;
 }
 
-const FLAG: Record<Placement["direct"][number]["kind"], string> = { prod: "", dev: " -D", optional: " -O", peer: " --save-peer" };
+type Kind = Placement["direct"][number]["kind"];
+type Pm = NonNullable<Placement["pm"]>;
+/** 패키지 관리자별 설치 명령. 워크스페이스는 npm 은 -w, bun 은 --cwd */
+const INSTALL: Record<Pm, { cmd: string; flag: Record<Kind, string>; ws: (w: string) => string; reinstall: string }> = {
+  npm: { cmd: "npm install", flag: { prod: "", dev: " -D", optional: " -O", peer: " --save-peer" }, ws: (w) => ` -w ${w}`, reinstall: "npm install" },
+  bun: { cmd: "bun add", flag: { prod: "", dev: " -d", optional: " --optional", peer: " --peer" }, ws: (w) => ` --cwd ${w}`, reinstall: "bun install" },
+};
+/** 버전 비교 (숫자는 숫자로) */
+const newer = (a: string, b: string) => (a.localeCompare(b, "en", { numeric: true }) >= 0 ? a : b);
 const KIND_LABEL: Record<Placement["direct"][number]["kind"], string> = { prod: "", dev: "개발용", optional: "선택", peer: "peer" };
 
 const KIND_ORDER: Placement["direct"][number]["kind"][] = ["prod", "dev", "optional", "peer"];
@@ -77,9 +85,11 @@ const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? 
 
 export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean }): FixPlan {
   // 줄 단위 묶음: 같은 그룹·워크스페이스·의존성 종류면 한 줄에 모은다
-  const installs = new Map<string, { group: "direct" | "major"; workspace: string; kind: Placement["direct"][number]["kind"]; specs: string[] }>();
+  const installs = new Map<string, { group: "direct" | "major"; pm: Pm; workspace: string; kind: Kind; specs: string[] }>();
   const updates: string[] = [];
   const overrides: string[] = [];
+  /** bun 은 최상위 overrides 만 읽는다 (이름 → 올릴 버전). 같은 이름이 여러 버전이면 높은 쪽 */
+  const bunOverrides = new Map<string, string>();
   const items: Record<GroupId, FixItem[]> = { direct: [], update: [], override: [], major: [] };
   const manual: ManualItem[] = [];
   let noPlacement = 0;
@@ -112,7 +122,7 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
     // 예전 형식으로 저장된 위치 정보에 빠진 칸이 있어도 화면이 깨지지 않게 채운다
     const v: Partial<Placement> | null | undefined = r.via;
     const via: Placement | null = v
-      ? { direct: v.direct ?? [], parents: v.parents ?? [], ranges: v.ranges ?? [], roots: v.roots ?? [], devOnly: v.devOnly ?? false, alias: v.alias ?? null }
+      ? { direct: v.direct ?? [], parents: v.parents ?? [], ranges: v.ranges ?? [], roots: v.roots ?? [], devOnly: v.devOnly ?? false, alias: v.alias ?? null, pm: v.pm ?? "npm" }
       : null;
     if (!via) {
       noPlacement++;
@@ -123,6 +133,7 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
       continue;
     }
     const to = r.recommended;
+    const pm: Pm = via.pm ?? "npm";
     const devNote = via.devOnly ? "개발용에서만 쓰임" : "";
 
     if (via.direct.length > 0) {
@@ -133,8 +144,8 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
       }
       const group = isBreaking(r.version, to, r.majorChange) ? "major" : "direct";
       for (const d of via.direct) {
-        const key = `${group}|${d.workspace}|${d.kind}`;
-        const line = installs.get(key) ?? { group, workspace: d.workspace, kind: d.kind, specs: [] };
+        const key = `${group}|${pm}|${d.workspace}|${d.kind}`;
+        const line = installs.get(key) ?? { group, pm, workspace: d.workspace, kind: d.kind, specs: [] };
         // ^권장 버전: 그 버전 이상 같은 범위의 최신을 설치한다. 최소 수정 버전에 고정하면
         // 그 버전이 끌고 오는 하위 패키지가 여전히 취약해 한 번 더 고쳐야 하는 경우가 많다.
         // 따옴표: cmd 의 ^ 이스케이프와 zsh 의 ^ 글롭을 피한다 (bash·zsh·PowerShell·cmd 공통)
@@ -147,14 +158,17 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
           ? `${via.parents.join(", ")} 아래에는 옛 버전이 따로 남을 수 있음`
           : "";
       items[group].push({ name: r.name, from: r.version, to, kev, note: [where, stale].filter(Boolean).join(" · ") });
-    } else if (r.fitsParents === true) {
+    } else if (pm === "npm" && r.fitsParents === true) {
+      // npm update 는 하위 의존성도 범위 안에서 올린다 (bun update 는 직접 의존성만 다룬다)
       if (!updates.includes(r.name)) updates.push(r.name);
       items.update.push({ name: r.name, from: r.version, to, kev, note: [`${via.parents.join(", ")} 의 범위 안`, devNote].filter(Boolean).join(" · ") });
     } else if (via.roots.some((n) => upgrading.has(n))) {
       waiting.push({ name: r.name, version: r.version, kev, via: via.roots.filter((n) => upgrading.has(n)) });
       continue;
     } else {
-      overrides.push(`npm pkg set "overrides[${r.name}@${r.version}]=^${to}"`);
+      // npm 은 "이름@현재버전" 으로 그 설치본만, bun 은 최상위 이름으로만 지정할 수 있다
+      if (pm === "bun") bunOverrides.set(r.name, newer(to, bunOverrides.get(r.name) ?? to));
+      else overrides.push(`npm pkg set "overrides[${r.name}@${r.version}]=^${to}"`);
       const why = via.parents.length ? `${via.parents.join(", ")} 가 허용하는 범위(${via.ranges.join(", ")}) 밖` : "상위 범위를 알 수 없음";
       items.override.push({ name: r.name, from: r.version, to, kev, note: [why, devNote].filter(Boolean).join(" · ") });
     }
@@ -164,8 +178,16 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
   const installLines = (group: "direct" | "major") =>
     [...installs.values()]
       .filter((l) => l.group === group)
-      .sort((a, b) => (a.workspace === b.workspace ? KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) : a.workspace < b.workspace ? -1 : 1))
-      .map((l) => `npm install${FLAG[l.kind]} ${[...l.specs].sort().join(" ")}${l.workspace ? ` -w ${l.workspace}` : ""}`);
+      .sort((a, b) =>
+        a.pm !== b.pm ? (a.pm < b.pm ? 1 : -1) : a.workspace === b.workspace ? KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) : a.workspace < b.workspace ? -1 : 1,
+      )
+      .map((l) => `${INSTALL[l.pm].cmd}${INSTALL[l.pm].flag[l.kind]} ${[...l.specs].sort().join(" ")}${l.workspace ? INSTALL[l.pm].ws(l.workspace) : ""}`);
+  const overrideLines = [
+    ...overrides,
+    ...(overrides.length ? ["npm install"] : []),
+    ...[...bunOverrides].sort(([a], [b]) => (a < b ? -1 : 1)).map(([n, to]) => `npm pkg set "overrides[${n}]=^${to}"`),
+    ...(bunOverrides.size ? ["bun install"] : []),
+  ];
 
   const groups: FixGroup[] = [];
   if (items.direct.length) {
@@ -193,8 +215,10 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
       id: "override",
       risk: "check",
       title: "범위 밖이라 버전을 강제로 지정하기",
-      desc: "package.json 에 overrides 를 넣어 그 버전만 바꿉니다. 상위 패키지가 새 버전에서 동작하는지 확인하세요. 상위 패키지를 올려 해결되면 overrides 는 지워도 됩니다.",
-      lines: [...overrides, "npm install"],
+      desc: bunOverrides.size
+        ? "package.json 에 overrides 를 넣어 그 패키지를 고친 버전으로 바꿉니다 (bun 은 이름 단위로만 지정할 수 있어 같은 이름의 모든 설치본이 바뀝니다. package.json 편집에 npm pkg 를 씁니다). 상위 패키지가 새 버전에서 동작하는지 확인하세요. 상위 패키지를 올려 해결되면 overrides 는 지워도 됩니다."
+        : "package.json 에 overrides 를 넣어 그 버전만 바꿉니다. 상위 패키지가 새 버전에서 동작하는지 확인하세요. 상위 패키지를 올려 해결되면 overrides 는 지워도 됩니다.",
+      lines: overrideLines,
       items: items.override,
     });
   }

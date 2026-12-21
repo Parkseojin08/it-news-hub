@@ -475,6 +475,7 @@ function ProjectsTab() {
                 const path = scope?.projectId === open.project.id && files.some((f) => f.path === scope.path) ? scope.path : null;
                 // 파일 하나만 묶였으면 그 파일 기준으로 명령어를 만든다
                 const cmdPath = path ?? (files.length === 1 ? files[0]!.path : null);
+                const dirOf = (p: string) => p.split("/").slice(0, -1).join("/");
                 const forFile = (p: string) => (r: Result): Result => ({ ...r, via: r.viaBySource?.[p] ?? null, fitsParents: r.fitsBySource?.[p] ?? null });
                 const shown = path ? all.filter((r) => r.sources?.includes(path)).map(forFile(path)) : all;
                 const cmdResults = cmdPath ? all.filter((r) => r.sources?.includes(cmdPath)).map(forFile(cmdPath)) : all;
@@ -493,9 +494,14 @@ function ProjectsTab() {
                       )}
                       <Summary results={shown} />
                       {repo && files.length > 1 && !path ? (
-                        <p className="mut note">고치는 명령어는 왼쪽에서 lock 파일을 고르면 그 폴더 기준으로 보여 줍니다.</p>
+                        // 레포 전체: 취약점이 있는 lock 파일마다 그 폴더 기준 명령어를 나눠 보여 준다
+                        files.map((f) => {
+                          const mine = all.filter((r) => r.sources?.includes(f.path));
+                          if (!mine.some((r) => r.vulns.length > 0)) return null;
+                          return <FixCommands key={f.path} file={f.path} results={mine.map(forFile(f.path))} cwd={dirOf(f.path)} />;
+                        })
                       ) : (
-                        <FixCommands results={cmdResults} cwd={cmdPath ? cmdPath.split("/").slice(0, -1).join("/") : undefined} />
+                        <FixCommands results={cmdResults} file={cmdPath ?? undefined} cwd={cmdPath ? dirOf(cmdPath) : undefined} />
                       )}
                       <Notify
                         key={open.project.id}

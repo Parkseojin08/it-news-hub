@@ -263,10 +263,10 @@ button.link:hover { color: var(--ink); }
 .rs-off, .rs-pending { color: var(--mut); }
 
 /* 내 프로젝트 */
-.proj { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: clamp(20px, 3vw, 40px); align-items: start; }
+.proj { display: grid; grid-template-columns: minmax(0, 256px) minmax(0, 1fr); gap: clamp(20px, 3vw, 40px); align-items: start; }
 @media (max-width: 820px) { .proj { grid-template-columns: minmax(0, 1fr); } }
 /* GitHub 레포 연결 */
-.gh { display: flex; flex-direction: column; gap: 10px; padding: 20px; margin-bottom: 16px; border: 1.5px solid var(--ink); background: var(--bg); }
+.gh { display: flex; flex-direction: column; gap: 10px; padding: 16px; margin-bottom: 16px; border: 1.5px solid var(--ink); background: var(--bg); }
 .gh h3 { margin: 0; font-size: 16px; }
 .gh p { margin: 0; font-size: 14px; }
 .gh .btn { text-decoration: none; }
@@ -293,7 +293,7 @@ button.link:hover { color: var(--ink); }
 .repo-link p { margin: 0; }
 .repo-link .row { margin-top: 0; }
 /* 레포 프로젝트: 파일 트리 + 결과 */
-.pscope { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 24px; align-items: start; margin-top: 20px; }
+.pscope { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 24px; align-items: start; margin-top: 20px; }
 @media (max-width: 1100px) { .pscope { grid-template-columns: minmax(0, 1fr); } }
 .pscope .sum { margin-top: 0; }
 .rtree { position: sticky; top: 76px; font-size: 14px; }
@@ -305,8 +305,10 @@ button.link:hover { color: var(--ink); }
 .rtree button .mut, .rtree button .gh-err { font-size: 12px; }
 .rtree-src { display: inline-block; margin: 2px 0 6px 13px; color: var(--mut); }
 .scope-t { margin: 0 0 12px; font-size: 15px; }
+.fix-file { margin-left: 10px; font-size: 14px; font-weight: 500; color: var(--mut); }
+.repo-edit { flex-basis: 100%; }
 .srcs { display: block; margin-top: 2px; font: 12px var(--mono); color: var(--mut); overflow-wrap: anywhere; }
-.new { display: flex; flex-direction: column; gap: 10px; padding: 20px; background: var(--plane); }
+.new { display: flex; flex-direction: column; gap: 10px; padding: 16px; background: var(--plane); }
 .new label[for] { font-size: 14px; font-weight: 600; }
 .plist { list-style: none; padding: 0; margin: 16px 0 0; }
 .plist li.mut { padding: 12px 0; }

@@ -99,6 +99,7 @@ export function mergePlacement(a: Placement, b: Placement): Placement {
     roots: [...new Set([...a.roots, ...b.roots])].sort().slice(0, 20),
     devOnly: a.devOnly && b.devOnly,
     alias: a.alias ?? b.alias,
+    ...(a.pm ?? b.pm ? { pm: a.pm ?? b.pm } : {}),
   };
 }
 

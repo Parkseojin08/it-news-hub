@@ -73,3 +73,21 @@ describe("lock 파일 형식", () => {
     expect(!pj.ok && pj.message).toContain("yarn.lock");
   });
 });
+
+describe("bun.lock 의 의존성 위치 (고치는 명령어용)", () => {
+  const byKey = () => new Map(keys(FILES.bun).packages.map((p) => [`${p.name}@${p.version}`, p.via!]));
+  test("직접 의존성은 루트 운영·개발 구분, bun 표시", () => {
+    const m = byKey();
+    expect(m.get("express@4.17.1")).toMatchObject({ direct: [{ workspace: "", kind: "prod" }], pm: "bun", roots: ["express"] });
+    expect(m.get("@types/node@20.1.0")!.direct).toEqual([{ workspace: "", kind: "dev" }]);
+  });
+  test("간접 의존성: 상위 패키지·범위·닿는 직접 의존성, 중첩 설치(send/ms)", () => {
+    const m = byKey();
+    expect(m.get("qs@6.7.0")).toMatchObject({ direct: [], parents: ["body-parser", "express"], roots: ["express"] });
+    expect(m.get("ms@2.1.1")!.parents).toEqual(["send"]);
+    expect(m.get("ms@2.0.0")!.parents).toEqual(["debug"]);
+  });
+  test("별칭(str → strip-ansi)은 별칭으로 표시", () => {
+    expect(byKey().get("strip-ansi@6.0.0")!.alias).toBe("str");
+  });
+});

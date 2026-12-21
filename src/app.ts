@@ -105,7 +105,8 @@ export function createApp(deps: AppDeps) {
     (method === "POST" && (path === "/api/scan" || path === "/api/scan/lockfile" || path === "/api/projects")) ||
     (method === "PUT" && /^\/api\/projects\/[^/]+\/lockfile$/.test(path)) ||
     (method === "POST" && /^\/api\/projects\/[^/]+\/(recheck|sync)$/.test(path)) ||
-    (method === "POST" && path === "/api/projects/from-repo");
+    (method === "POST" && path === "/api/projects/from-repo") ||
+    (method === "PUT" && /^\/api\/projects\/[^/]+\/repo$/.test(path));
   app.use("/api/*", async (c, next) => {
     if (!isScanRequest(c.req.method, c.req.path)) return next();
     const user = c.get("user");
@@ -560,6 +561,23 @@ export function createApp(deps: AppDeps) {
     const outcome = await syncProjectRepo({ repo: deps.repo, github, fetch: deps.fetch }, r.project!, { force: true });
     const project = await deps.repo.getProject(r.project!.id);
     return send(c, { project, outcome: outcome.kind, error: outcome.kind === "error" ? outcome.error : null });
+  });
+
+  app.openapi(R.updateRepoFilesRoute, async (c) => {
+    const r = await ownProject(c);
+    if (r.err) return r.err as never;
+    if (!github) return noGithub(c);
+    const link = r.project!.repo;
+    if (!link) return send(c, { error: "연결된 레포가 없습니다" }, 400);
+    if (link.installationId === null) return send(c, { error: link.error ?? "GitHub App 설치가 해제되어 동기화를 멈췄습니다. 다시 연결하세요" }, 400);
+    if (!(await ownsInstallation(requireUser(c)!.id, link.installationId))) return send(c, { error: "연결하지 않은 GitHub 설치입니다" }, 403);
+    const paths = [...new Set(c.req.valid("json").paths)].sort();
+    const bad = paths.find((p) => !isLockPath(p));
+    if (bad !== undefined) return send(c, { error: `점검할 수 있는 lock 파일 경로가 아닙니다: ${bad.slice(0, 100)}` }, 400);
+    await deps.repo.setProjectRepo(r.project!.id, { installationId: link.installationId, repoId: link.repoId, fullName: link.fullName, branch: link.branch, paths });
+    const linked = (await deps.repo.getProject(r.project!.id))!;
+    const outcome = await syncProjectRepo({ repo: deps.repo, github, fetch: deps.fetch }, linked, { force: true });
+    return send(c, { project: await deps.repo.getProject(r.project!.id), outcome: outcome.kind, error: outcome.kind === "error" ? outcome.error : null });
   });
 
   app.openapi(R.unlinkRepoRoute, async (c) => {

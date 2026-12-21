@@ -7,6 +7,8 @@ interface Props {
   results: PackageResult[];
   /** 레포 안 lock 파일 폴더 ("" = 루트). 주면 명령어 첫 줄에 cd 를 넣는다 */
   cwd?: string;
+  /** 제목 옆에 붙일 lock 파일 경로 (레포 전체 보기에서 파일마다 나눠 보여 줄 때) */
+  file?: string;
 }
 
 const RISK_LABEL: Record<FixGroup["risk"], string> = { safe: "바로 실행", check: "확인 후 실행" };
@@ -49,7 +51,7 @@ function CopyButton({ text, label, primary }: { text: string; label: string; pri
   );
 }
 
-export function FixCommands({ results, cwd }: Props) {
+export function FixCommands({ results, cwd, file }: Props) {
   const cd = cwd ? cdLine(cwd) : null;
   const withCd = (lines: string[]) => (cd ? [cd, ...lines] : lines);
   const hid = useId();
@@ -64,7 +66,9 @@ export function FixCommands({ results, cwd }: Props) {
     <section className="fix" aria-labelledby={hid}>
       <div className="fix-h">
         <div>
-          <h2 id={hid}>고치는 명령어</h2>
+          <h2 id={hid}>
+            고치는 명령어{file && <code className="fix-file">{file}</code>}
+          </h2>
           <p className="mut">
             {cd ? `레포 루트에서 연 터미널에 붙여 넣으세요 (첫 줄 ${cd} 로 이 lock 파일 폴더로 이동합니다).` : "package.json 이 있는 프로젝트 폴더의 터미널에 붙여 넣으세요."} 여러 줄을 한 번에 붙여 넣으면 차례로 실행됩니다 (bash, zsh, PowerShell, cmd).
             실행한 뒤 새 lock 파일을 다시 올리면(레포를 연결했다면 push 하면) 해결됐는지 확인됩니다.
@@ -158,7 +162,7 @@ export function FixCommands({ results, cwd }: Props) {
       {plan.noPlacement > 0 && (
         <p className="alert warn">
           <span>
-            {plan.noPlacement}개는 의존성 위치 정보가 없어 명령어를 만들지 못했습니다. 고치는 명령어는 npm 7 이상이 만든 package-lock.json 에서만 만듭니다 (yarn·pnpm·bun lock 은 표의 권장 버전을 참고하세요).
+            {plan.noPlacement}개는 의존성 위치 정보가 없어 명령어를 만들지 못했습니다. 고치는 명령어는 package-lock.json(npm 7 이상)과 bun.lock 에서 만듭니다 (yarn·pnpm lock 은 표의 권장 버전을 참고하세요).
           </span>
         </p>
       )}

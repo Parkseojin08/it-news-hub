@@ -189,17 +189,53 @@ function isBunLock(obj: Record<string, unknown>): boolean {
   return first === undefined || Array.isArray(first);
 }
 
-/** bun.lock: packages 값은 ["name@version", registry, {deps}, integrity]. 키는 설치 위치(별칭이면 폴더 이름) */
+/** bun.lock 키("send/ms", "@a/b/@c/d")를 설치 경로 조각으로 (범위 이름은 두 조각이 한 이름) */
+function bunKeyParts(key: string): string[] {
+  const raw = key.split("/");
+  const out: string[] = [];
+  for (let i = 0; i < raw.length; i++) out.push(raw[i]!.startsWith("@") && i + 1 < raw.length ? `${raw[i]}/${raw[++i]}` : raw[i]!);
+  return out;
+}
+
+/**
+ * bun.lock: packages 값은 ["name@version", registry, {deps}, integrity]. 키는 설치 위치("send/ms" = send 아래 ms, 별칭이면 폴더 이름).
+ * 고치는 명령어를 만들 수 있도록 npm lock 과 같은 모양(node_modules 경로)으로 바꿔 위치를 계산한다.
+ * workspaces 의 "" 는 루트, 그 밖은 워크스페이스 폴더이고 직접 의존성을 선언한다.
+ */
 function parseBun(obj: Record<string, unknown>): LockParseResult {
   const c = collector();
-  for (const entry of Object.values(obj.packages as Record<string, unknown>)) {
+  const npmLike: Record<string, any> = {};
+  for (const [path, w] of Object.entries((obj.workspaces ?? {}) as Record<string, any>)) {
+    if (!w || typeof w !== "object") continue;
+    npmLike[path] = {
+      name: w.name,
+      dependencies: w.dependencies,
+      devDependencies: w.devDependencies,
+      optionalDependencies: w.optionalDependencies,
+      peerDependencies: w.peerDependencies,
+    };
+  }
+  const entries: { nm: string; name: string; version: string }[] = [];
+  for (const [key, entry] of Object.entries(obj.packages as Record<string, unknown>)) {
     if (!Array.isArray(entry) || typeof entry[0] !== "string") continue;
     const sp = splitSpec(entry[0]);
     if (!sp) continue;
     const [name, version] = sp;
-    if (/^(workspace|root):/.test(version)) continue; // 내 워크스페이스
-    if (isExactRegistryVersion(version)) c.add(name, version);
-    else c.skip(name, version);
+    const nm = bunKeyParts(key).map((p) => `node_modules/${p}`).join("/");
+    if (/^(workspace|root):/.test(version)) {
+      npmLike[nm] = { link: true }; // 내 워크스페이스
+      continue;
+    }
+    const meta = (entry[2] && typeof entry[2] === "object" ? entry[2] : {}) as Record<string, any>;
+    npmLike[nm] = { name, version, dependencies: meta.dependencies, optionalDependencies: meta.optionalDependencies, peerDependencies: meta.peerDependencies };
+    entries.push({ nm, name, version });
+  }
+  const placements = buildPlacements(npmLike);
+  for (const e of entries) {
+    if (isExactRegistryVersion(e.version)) {
+      const via = placements.get(e.nm);
+      c.add(e.name, e.version, via ? { ...via, pm: "bun" } : { direct: [], parents: [], ranges: [], roots: [], devOnly: false, alias: null, pm: "bun" });
+    } else c.skip(e.name, e.version);
   }
   return c.finish("bun", typeof obj.lockfileVersion === "number" ? obj.lockfileVersion : 0);
 }

@@ -9,6 +9,7 @@ import {
   GithubReposResponseSchema,
   GithubStatusResponseSchema,
   RepoSyncResponseSchema,
+  UpdateRepoFilesBodySchema,
   ErrorSchema,
   FeedQuerySchema,
   FeedResponseSchema,
@@ -285,4 +286,22 @@ export const unlinkRepoRoute = createRoute({
   description: "레포 연결 끊기. 프로젝트와 점검 결과는 남고, 이후에는 lock 파일을 직접 올려야 한다.",
   request: { params: ProjectIdParamSchema },
   responses: { 200: json(z.object({ project: ProjectSchema }), "바뀐 프로젝트"), 401: err("로그인 필요"), 404: err("없거나 남의 프로젝트") },
+});
+
+export const updateRepoFilesRoute = createRoute({
+  method: "put",
+  path: "/api/projects/{id}/repo",
+  tags: ["Projects", "GitHub"],
+  security: bearer,
+  description: "레포 프로젝트에 묶을 lock 파일 바꾸기. 바꾼 뒤 바로 다시 가져와 점검한다.",
+  request: { params: ProjectIdParamSchema, body: { content: { "application/json": { schema: UpdateRepoFilesBodySchema } }, required: true } },
+  responses: {
+    200: json(RepoSyncResponseSchema, "결과"),
+    400: err("경로 오류, 연결된 레포 없음"),
+    401: err("로그인 필요"),
+    403: err("이 회원이 확인하지 않은 설치"),
+    404: err("없거나 남의 프로젝트"),
+    429: err("요청 제한 초과"),
+    503: err("서버에 GitHub App 설정 없음"),
+  },
 });

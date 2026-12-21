@@ -12,6 +12,48 @@ const KIND_LABEL: Record<PackageFolder["files"][number]["kind"], string> = {
   manifest: "",
 };
 
+/** 폴더별 lock 파일 체크 목록 (레포에서 가져오기·묶을 파일 바꾸기 공용) */
+function LockFileChecklist({
+  folders,
+  truncated,
+  paths,
+  onToggle,
+}: {
+  folders: PackageFolder[];
+  truncated: boolean;
+  paths: string[];
+  onToggle: (path: string, on: boolean) => void;
+}) {
+  return (
+    <fieldset className="gh-folders">
+      <legend>묶을 lock 파일 (폴더별, 한 프로젝트로 점검)</legend>
+      {folders.map((f) => {
+        const note = folderNote(f, folders);
+        return (
+          <div key={f.dir || "."} className="gh-folder">
+            <p className="gh-dir">
+              <span aria-hidden="true">▸ </span>
+              {f.dir ? <code>{f.dir}/</code> : <span>루트</span>}
+            </p>
+            {f.files
+              .filter((x) => x.supported)
+              .map((x) => (
+                <label key={x.path} className="check">
+                  <input type="checkbox" value={x.path} checked={paths.includes(x.path)} onChange={(e) => onToggle(x.path, e.target.checked)} />
+                  <code>{x.name}</code>
+                  <span className="tag t-manual">{KIND_LABEL[x.kind]}</span>
+                  {!x.suggested && <span className="mut gh-small">테스트·예시 폴더라 기본 제외</span>}
+                </label>
+              ))}
+            {note && <p className="mut gh-small">{note}</p>}
+          </div>
+        );
+      })}
+      {truncated && <p className="mut gh-small">파일이 많아 일부만 보여 줍니다.</p>}
+    </fieldset>
+  );
+}
+
 /** 폴더에 고를 수 있는 lock 이 없을 때의 안내 */
 function folderNote(f: PackageFolder, all: PackageFolder[]): string | null {
   if (f.files.some((x) => x.supported)) return null;
@@ -216,34 +258,7 @@ export function GitHubConnect({ onCreated, disabled }: Props) {
           {found && found.folders.length === 0 && (
             <p className="gh-err">이 레포의 {picked.defaultBranch} 브랜치에서 package.json 이나 lock 파일을 찾지 못했습니다.</p>
           )}
-          {found && found.folders.length > 0 && (
-            <fieldset className="gh-folders">
-              <legend>묶을 lock 파일 (폴더별, 한 프로젝트로 점검)</legend>
-              {found.folders.map((f) => {
-                const note = folderNote(f, found.folders);
-                return (
-                  <div key={f.dir || "."} className="gh-folder">
-                    <p className="gh-dir">
-                      <span aria-hidden="true">▸ </span>
-                      {f.dir ? <code>{f.dir}/</code> : <span>루트</span>}
-                    </p>
-                    {f.files
-                      .filter((x) => x.supported)
-                      .map((x) => (
-                        <label key={x.path} className="check">
-                          <input type="checkbox" value={x.path} checked={paths.includes(x.path)} onChange={(e) => toggle(x.path, e.target.checked)} />
-                          <code>{x.name}</code>
-                          <span className="tag t-manual">{KIND_LABEL[x.kind]}</span>
-                          {!x.suggested && <span className="mut gh-small">테스트·예시 폴더라 기본 제외</span>}
-                        </label>
-                      ))}
-                    {note && <p className="mut gh-small">{note}</p>}
-                  </div>
-                );
-              })}
-              {found.truncated && <p className="mut gh-small">파일이 많아 일부만 보여 줍니다.</p>}
-            </fieldset>
-          )}
+          {found && found.folders.length > 0 && <LockFileChecklist folders={found.folders} truncated={found.truncated} paths={paths} onToggle={toggle} />}
           <label htmlFor={`${ids}-name`}>프로젝트 이름</label>
           <input id={`${ids}-name`} value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
           <div className="row">
@@ -293,7 +308,36 @@ export function RepoLinkPanel({
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
+  const [edit, setEdit] = useState<{ folders: PackageFolder[]; truncated: boolean; paths: string[] } | null>(null);
   const paused = repo.installationId === null;
+
+  const openEdit = async () => {
+    if (repo.installationId === null) return;
+    setBusy("파일을 찾는 중");
+    setResult(null);
+    try {
+      const lf = await api.githubLockfiles(repo.installationId, repo.repoId);
+      setEdit({ folders: lf.folders, truncated: lf.truncated, paths: repo.files.map((f) => f.path) });
+    } catch (e) {
+      setResult(msg(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const saveEdit = async () => {
+    if (!edit || edit.paths.length === 0) return;
+    setBusy("바꾸고 다시 점검하는 중");
+    try {
+      const r = await api.updateRepoFiles(projectId, edit.paths);
+      setEdit(null);
+      setResult(r.outcome === "error" ? r.error : "묶을 파일을 바꾸고 다시 점검했습니다.");
+      await onChanged();
+    } catch (e) {
+      setResult(msg(e));
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const sync = async () => {
     setBusy("가져오는 중");
@@ -353,10 +397,42 @@ export function RepoLinkPanel({
         <button className="btn sm" disabled={!!busy || paused} onClick={sync}>
           {busy === "가져오는 중" ? "가져오는 중…" : "지금 다시 가져오기"}
         </button>
+        <button className="btn ghost sm" disabled={!!busy || paused} onClick={() => (edit ? setEdit(null) : openEdit())} aria-expanded={!!edit}>
+          묶을 파일 바꾸기
+        </button>
         <button className="btn ghost sm" disabled={!!busy} onClick={unlink}>
           연결 끊기
         </button>
       </div>
+      {busy && busy !== "가져오는 중" && (
+        <p className="mut gh-small repo-edit" aria-live="polite">
+          {busy}…
+        </p>
+      )}
+      {edit && (
+        <form
+          className="repo-edit gh-pick"
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveEdit();
+          }}
+        >
+          <LockFileChecklist
+            folders={edit.folders}
+            truncated={edit.truncated}
+            paths={edit.paths}
+            onToggle={(p, on) => setEdit((cur) => cur && { ...cur, paths: on ? [...new Set([...cur.paths, p])] : cur.paths.filter((x) => x !== p) })}
+          />
+          <div className="row">
+            <button className="btn sm" disabled={!!busy || edit.paths.length === 0}>
+              {edit.paths.length}개로 바꾸고 다시 점검
+            </button>
+            <button type="button" className="btn ghost sm" onClick={() => setEdit(null)}>
+              취소
+            </button>
+          </div>
+        </form>
+      )}
     </section>
   );
 }

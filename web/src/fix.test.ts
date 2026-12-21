@@ -135,6 +135,27 @@ describe("고치는 명령어", () => {
     expect(joinLines(buildFixPlan([r("a", "1.0.0", { recommended: "1.0.1", via: old })], { kevOnly: false }).groups)).toBe('npm install "a@^1.0.1"');
   });
 
+  test("bun lock: bun add (개발용 -d, 워크스페이스 --cwd), 하위 의존성은 이름 단위 overrides 후 bun install", () => {
+    const bun = (p: Partial<Placement>) => place({ ...p, pm: "bun" });
+    const plan = buildFixPlan(
+      [
+        r("hono", "4.6.0", { recommended: "4.6.5", via: bun({ direct: [{ workspace: "", kind: "prod" }], roots: ["hono"] }) }),
+        r("vite", "6.0.0", { recommended: "6.4.6", via: bun({ direct: [{ workspace: "", kind: "dev" }], roots: ["vite"] }) }),
+        r("zod", "4.0.0", { recommended: "4.1.0", via: bun({ direct: [{ workspace: "web", kind: "prod" }], roots: ["zod"] }) }),
+        // 범위 안이어도 bun 은 하위 의존성을 update 로 올릴 수 없다 → overrides
+        r("ms", "2.0.0", { recommended: "2.0.1", fitsParents: true, via: bun({ parents: ["debug"], ranges: ["^2.0.0"], roots: ["other"] }) }),
+        r("ms", "2.1.1", { recommended: "2.1.3", fitsParents: false, via: bun({ parents: ["send"], ranges: ["2.1.1"], roots: ["other"] }) }),
+        // 올리는 직접 의존성(hono) 아래는 다시 확인 목록으로
+        r("qs", "6.7.0", { recommended: "6.7.3", fitsParents: false, via: bun({ parents: ["hono"], ranges: ["6.7.0"], roots: ["hono"] }) }),
+      ],
+      { kevOnly: false },
+    );
+    expect(plan.groups.map((g) => g.id)).toEqual(["direct", "override"]);
+    expect(plan.groups[0]!.lines).toEqual(['bun add "hono@^4.6.5"', 'bun add -d "vite@^6.4.6"', 'bun add "zod@^4.1.0" --cwd web']);
+    expect(plan.groups[1]!.lines).toEqual(['npm pkg set "overrides[ms]=^2.1.3"', "bun install"]);
+    expect(plan.waiting.map((w) => w.name)).toEqual(["qs"]);
+  });
+
   test("lock 파일 폴더로 이동하는 첫 줄", () => {
     expect(cdLine("")).toBeNull();
     expect(cdLine("web")).toBe("cd web");

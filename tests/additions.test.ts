@@ -164,6 +164,7 @@ describe("API 문서 (RSSHub 와 같은 구성: /openapi.json + /reference)", ()
       "/api/projects/{id}/repo", "/api/projects/{id}/reports", "/api/projects/{id}/sync", "/api/scan", "/api/scan/lockfile", "/api/sources",
     ]);
     expect(Object.keys(r.body.paths["/api/projects/{id}"]).sort()).toEqual(["delete", "get", "patch"]);
+    expect(Object.keys(r.body.paths["/api/projects/{id}/repo"]).sort()).toEqual(["delete", "put"]);
     expect(r.body.components.securitySchemes.bearerAuth.scheme).toBe("bearer");
     expect(r.body.components.schemas.PackageResult).toBeDefined();
     const ref = await a.fetch(new Request("http://local/api/reference"));

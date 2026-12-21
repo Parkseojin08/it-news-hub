@@ -90,6 +90,13 @@ export interface GithubRepo {
   defaultBranch: string;
 }
 
+export type PackageFileKind = "npm" | "yarn" | "pnpm" | "bun" | "bun-binary" | "manifest";
+export interface PackageFolder {
+  /** 레포 안 폴더 ("" = 루트) */
+  dir: string;
+  files: { path: string; name: string; kind: PackageFileKind; supported: boolean }[];
+}
+
 export interface ProjectSummary {
   id: string;
   name: string;

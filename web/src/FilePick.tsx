@@ -19,7 +19,7 @@ export function FileButton({ onFile, disabled, label }: PickProps & { label: str
   return (
     <label className={`btn ${disabled ? "off" : ""}`} htmlFor={id}>
       {label}
-      <input id={id} className="sr" type="file" accept=".json,application/json" disabled={disabled} onChange={(e) => take(e, onFile)} />
+      <input id={id} className="sr" type="file" accept=".json,.lock,.yaml,.yml,application/json" disabled={disabled} onChange={(e) => take(e, onFile)} />
     </label>
   );
 }
@@ -75,9 +75,9 @@ export function DropZone({ onFile, disabled }: PickProps) {
       }}
     >
       <Tree />
-      <span className="drop-t">package-lock.json을 끌어 놓거나 눌러서 고르세요</span>
+      <span className="drop-t">lock 파일을 끌어 놓거나 눌러서 고르세요</span>
       <span className="drop-s">파일 내용은 점검에만 쓰고, 비회원은 패키지 목록만 이 브라우저에 남깁니다</span>
-      <input id={id} className="sr" type="file" accept=".json,application/json" disabled={disabled} onChange={(e) => take(e, onFile)} />
+      <input id={id} className="sr" type="file" accept=".json,.lock,.yaml,.yml,application/json" disabled={disabled} onChange={(e) => take(e, onFile)} />
     </label>
   );
 }

@@ -181,14 +181,27 @@ export const GithubLockfilesQuerySchema = z.object({
   installationId: z.string().regex(/^\d{1,15}$/).openapi({ param: { name: "installationId", in: "query" } }),
   repoId: z.string().regex(/^\d{1,15}$/).openapi({ param: { name: "repoId", in: "query" } }),
 });
+export const PackageFolderSchema = z
+  .object({
+    dir: z.string().openapi({ description: "레포 안 폴더 (\"\" = 루트)", example: "client" }),
+    files: z.array(
+      z.object({
+        path: z.string(),
+        name: z.string().openapi({ example: "package-lock.json" }),
+        kind: z.enum(["npm", "yarn", "pnpm", "bun", "bun-binary", "manifest"]),
+        supported: z.boolean().openapi({ description: "점검할 수 있는 lock 파일인지 (package.json·bun.lockb 는 false)" }),
+      }),
+    ),
+  })
+  .openapi("PackageFolder");
 export const GithubLockfilesResponseSchema = z
-  .object({ repo: GithubRepoSchema, paths: z.array(z.string()), truncated: z.boolean() })
+  .object({ repo: GithubRepoSchema, folders: z.array(PackageFolderSchema), truncated: z.boolean() })
   .openapi("GithubLockfiles");
 export const CreateFromRepoBodySchema = z
   .object({
     installationId: z.number().int().positive(),
     repoId: z.number().int().positive(),
-    path: z.string().min(1).max(400).openapi({ example: "package-lock.json" }),
+    path: z.string().min(1).max(400).openapi({ example: "client/package-lock.json", description: "package-lock.json·npm-shrinkwrap.json·yarn.lock·pnpm-lock.yaml·bun.lock" }),
     name: z.string().max(100).optional().openapi({ description: "없으면 레포 이름" }),
   })
   .openapi("CreateFromRepoBody");

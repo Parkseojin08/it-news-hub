@@ -283,6 +283,11 @@ button.link:hover { color: var(--ink); }
 .gh-pick fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; }
 .gh-pick legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 4px; }
 .gh-pick .row { margin-top: 0; }
+.gh-folders { gap: 10px; }
+.gh-folder { padding: 8px 0 8px 10px; border-left: 2px solid var(--line); }
+.gh-dir { margin: 0 0 2px !important; font-weight: 600; font-size: 14px; }
+.gh-folder .check { min-height: 36px; }
+.gh-folder .tag { font-weight: 600; }
 .repo-link { display: flex; flex-wrap: wrap; gap: 12px 24px; justify-content: space-between; align-items: center; margin: 20px 0 0; padding: 14px 16px; border-left: 4px solid var(--ink); background: var(--soft); }
 .repo-link.warn { border-left-color: var(--bad); }
 .repo-link p { margin: 0; }

@@ -87,7 +87,7 @@ GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `htt
 
 ## 8. GitHub 레포 연결 (GitHub App)
 
-내 프로젝트를 레포의 `package-lock.json` 과 이어 두면 push 할 때마다(웹훅) 다시 점검한다. 웹훅을 놓쳐도 수집 때마다 blob sha 를 비교해 따라잡는다.
+내 프로젝트를 레포의 lock 파일(`package-lock.json`·`npm-shrinkwrap.json`·`yarn.lock`·`pnpm-lock.yaml`·`bun.lock`)과 이어 두면 push 할 때마다(웹훅) 다시 점검한다. 웹훅을 놓쳐도 수집 때마다 blob sha 를 비교해 따라잡는다.
 
 **App 설정** (GitHub → Settings → Developer settings → GitHub Apps)
 
@@ -106,4 +106,5 @@ GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `htt
 - 레포 API 는 저장한 설치에 대해서만 부른다. 설치 토큰(1시간)은 메모리에만 둔다.
 - 콜백은 앱 밖의 정적 페이지(`web/public/github-callback.html`)가 받는다. `?code=` 를 Supabase 로그인 응답으로 오해하지 않게 하기 위해서다.
 - 저장하는 것: 설치 id·계정 이름, 레포 id·이름·브랜치·경로, 마지막 blob sha. lock 파일 내용은 저장하지 않는다 (의존성 이름·버전만, 기존과 같다).
+- 레포를 고르면 기본 브랜치의 패키지 파일을 폴더별로 보여 준다(client·server 처럼 나뉜 레포). lock 없이 package.json 만 있는 폴더와 bun.lockb(바이너리)는 고를 수 없고 이유를 보여 준다.
 - 웹훅은 `X-Hub-Signature-256` 을 확인한다. 설치 해제(`installation.deleted`)를 받으면 연결된 프로젝트의 동기화를 멈추고 이유를 남긴다.

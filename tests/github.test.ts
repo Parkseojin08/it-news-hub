@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHmac, createVerify, generateKeyPairSync } from "node:crypto";
 import { createApp } from "../src/app";
 import { MemoryRepo } from "../src/db/memoryRepo";
-import { GitHubApp, isLockPath, verifyWebhookSignature } from "../src/github";
+import { GitHubApp, groupPackageFiles, isLockPath, verifyWebhookSignature } from "../src/github";
 import { fakeVuln, json, mockFetch, npmDoc, npmRoute, osvRoute, type Route } from "./helpers";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -52,7 +52,10 @@ function fakeGithub() {
         truncated: false,
         tree: [
           { path: "package-lock.json", type: "blob" },
-          { path: "packages/web/package-lock.json", type: "blob" },
+          { path: "package.json", type: "blob" },
+          { path: "client/package.json", type: "blob" },
+          { path: "client/yarn.lock", type: "blob" },
+          { path: "server/package.json", type: "blob" },
           { path: "node_modules/x/package-lock.json", type: "blob" },
           { path: "README.md", type: "blob" },
         ],
@@ -144,10 +147,21 @@ describe("GitHub App 기본 도구", () => {
   test("lock 파일 경로 검증", () => {
     expect(isLockPath("package-lock.json")).toBe(true);
     expect(isLockPath("packages/web/package-lock.json")).toBe(true);
+    for (const ok of ["client/yarn.lock", "server/pnpm-lock.yaml", "bun.lock", "a/npm-shrinkwrap.json"]) expect(isLockPath(ok)).toBe(true);
+    for (const no of ["package.json", "bun.lockb", "client/node_modules/x/yarn.lock"]) expect(isLockPath(no)).toBe(false);
     for (const bad of ["../package-lock.json", "/package-lock.json", "a//package-lock.json", "node_modules/x/package-lock.json", "package.json", "a\\package-lock.json", "./package-lock.json"]) {
       expect(isLockPath(bad)).toBe(false);
     }
   });
+});
+
+test("패키지 파일 폴더별 묶음: 루트 먼저, 숨김 폴더·node_modules 제외, bun.lockb 는 고를 수 없음", () => {
+  const g = groupPackageFiles(["web/bun.lock", "bun.lockb", "package.json", ".github/package.json", "a/b/package.json", "a/node_modules/c/package.json", "web/package.json"]);
+  expect(g.map((f) => [f.dir, f.files.map((x) => `${x.name}:${x.supported}`)])).toEqual([
+    ["", ["bun.lockb:false", "package.json:false"]],
+    ["web", ["bun.lock:true", "package.json:false"]],
+    ["a/b", ["package.json:false"]],
+  ]);
 });
 
 describe("설치 확인 (installation_id 를 믿지 않는다)", () => {
@@ -191,7 +205,11 @@ describe("레포에서 프로젝트 만들기와 동기화", () => {
     const repos = (await (await s.app.fetch(call("GET", "/api/github/repos"))).json()) as any;
     expect(repos.repos.map((r: any) => r.fullName)).toEqual(["me/app"]);
     const lf = (await (await s.app.fetch(call("GET", "/api/github/lockfiles?installationId=7&repoId=100"))).json()) as any;
-    expect(lf.paths).toEqual(["package-lock.json", "packages/web/package-lock.json"]);
+    expect(lf.folders.map((f: any) => [f.dir, f.files.map((x: any) => `${x.name}:${x.kind}:${x.supported}`)])).toEqual([
+      ["", ["package-lock.json:npm:true", "package.json:manifest:false"]],
+      ["client", ["yarn.lock:yarn:true", "package.json:manifest:false"]],
+      ["server", ["package.json:manifest:false"]],
+    ]);
     expect(lf.repo.defaultBranch).toBe("main");
   });
 

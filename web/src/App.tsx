@@ -101,7 +101,7 @@ function ScanTab() {
         <div className="hero-t">
           <h1>의존성 점검</h1>
           <p className="lead">
-            <code>package-lock.json</code>을 올리면 패키지마다 알려진 취약점, 실제 공격에 쓰이는지, 권장 버전, 지원 중단 여부를 보여줍니다.
+            lock 파일(<code>package-lock.json</code>, <code>yarn.lock</code>, <code>pnpm-lock.yaml</code>, <code>bun.lock</code>)을 올리면 패키지마다 알려진 취약점, 실제 공격에 쓰이는지, 권장 버전, 지원 중단 여부를 보여줍니다.
           </p>
           <div className="row">
             {results && <FileButton label="다른 파일 올리기" onFile={onFile} disabled={busy} />}

@@ -1,7 +1,26 @@
 // 내 프로젝트: GitHub 레포에서 package-lock.json 가져오기 (GitHub App, 읽기 권한만)
 import { useEffect, useId, useMemo, useState } from "react";
 import { api, ApiError } from "./api";
-import type { GithubRepo, GithubStatus } from "./types";
+import type { GithubRepo, GithubStatus, PackageFolder } from "./types";
+
+const KIND_LABEL: Record<PackageFolder["files"][number]["kind"], string> = {
+  npm: "npm",
+  yarn: "yarn",
+  pnpm: "pnpm",
+  bun: "bun",
+  "bun-binary": "bun 바이너리",
+  manifest: "",
+};
+
+/** 폴더에 고를 수 있는 lock 이 없을 때의 안내 */
+function folderNote(f: PackageFolder, all: PackageFolder[]): string | null {
+  if (f.files.some((x) => x.supported)) return null;
+  if (f.files.some((x) => x.kind === "bun-binary"))
+    return "bun.lockb(바이너리)는 읽을 수 없습니다. 이 폴더에서 bun install --save-text-lockfile 로 bun.lock 을 만들어 커밋하세요.";
+  const parent = all.find((p) => p !== f && p.files.some((x) => x.supported) && (p.dir === "" || f.dir.startsWith(p.dir + "/")));
+  if (parent) return `lock 파일이 없습니다. 워크스페이스라면 ${parent.dir || "루트"}의 lock 파일이 이 폴더도 함께 관리합니다.`;
+  return "lock 파일이 없습니다. 이 폴더에서 npm install(또는 yarn·pnpm·bun install)로 lock 파일을 만들어 커밋하면 연결할 수 있습니다.";
+}
 
 interface Props {
   /** 프로젝트를 만들면 그 id 로 연다 */
@@ -37,7 +56,7 @@ export function GitHubConnect({ onCreated, disabled }: Props) {
   const [failed, setFailed] = useState<string[]>([]);
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<GithubRepo | null>(null);
-  const [paths, setPaths] = useState<{ list: string[]; truncated: boolean } | null>(null);
+  const [found, setFound] = useState<{ folders: PackageFolder[]; truncated: boolean } | null>(null);
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -89,20 +108,30 @@ export function GitHubConnect({ onCreated, disabled }: Props) {
 
   const choose = async (r: GithubRepo) => {
     setPicked(r);
-    setPaths(null);
+    setFound(null);
     setPath("");
     setName(r.fullName.split("/")[1] ?? r.fullName);
     setError(null);
-    setBusy("lock 파일을 찾는 중");
+    setBusy("패키지 파일을 찾는 중");
     try {
       const lf = await api.githubLockfiles(r.installationId, r.id);
-      setPaths({ list: lf.paths, truncated: lf.truncated });
-      if (lf.paths.length) setPath(lf.paths[0]!);
+      setFound({ folders: lf.folders, truncated: lf.truncated });
+      const first = lf.folders.flatMap((f) => f.files).find((x) => x.supported);
+      if (first) pickPath(first.path, r);
     } catch (e) {
       setError(msg(e));
     } finally {
       setBusy(null);
     }
+  };
+
+  /** 파일을 고르면 이름도 "레포 이름 · 폴더" 로 채운다 (직접 고친 이름은 덮지 않는다) */
+  const pickPath = (p: string, r: GithubRepo | null = picked) => {
+    setPath(p);
+    if (!r) return;
+    const base = r.fullName.split("/")[1] ?? r.fullName;
+    const dir = p.split("/").slice(0, -1).join("/");
+    setName((cur) => (cur === "" || cur === base || cur.startsWith(`${base} · `) ? (dir ? `${base} · ${dir}` : base) : cur));
   };
 
   const create = async () => {
@@ -112,7 +141,7 @@ export function GitHubConnect({ onCreated, disabled }: Props) {
     try {
       const r = await api.createFromRepo({ installationId: picked.installationId, repoId: picked.id, path, name: name.trim() || undefined });
       setPicked(null);
-      setPaths(null);
+      setFound(null);
       setQ("");
       await onCreated(r.project.id);
     } catch (e) {
@@ -191,23 +220,35 @@ export function GitHubConnect({ onCreated, disabled }: Props) {
           <p>
             <b>{picked.fullName}</b> <span className="mut">· {picked.defaultBranch} 브랜치</span>
           </p>
-          {paths && paths.list.length === 0 && <p className="gh-err">이 레포의 기본 브랜치에 package-lock.json 이 없습니다.</p>}
-          {paths && paths.list.length > 1 && (
-            <fieldset>
-              <legend>lock 파일</legend>
-              {paths.list.map((p) => (
-                <label key={p} className="check">
-                  <input type="radio" name={`${ids}-path`} value={p} checked={path === p} onChange={() => setPath(p)} />
-                  <code>{p}</code>
-                </label>
-              ))}
-              {paths.truncated && <p className="mut gh-small">파일이 많아 일부만 보여 줍니다.</p>}
-            </fieldset>
+          {found && found.folders.length === 0 && (
+            <p className="gh-err">이 레포의 {picked.defaultBranch} 브랜치에서 package.json 이나 lock 파일을 찾지 못했습니다.</p>
           )}
-          {paths && paths.list.length === 1 && (
-            <p className="mut">
-              lock 파일: <code>{path}</code>
-            </p>
+          {found && found.folders.length > 0 && (
+            <fieldset className="gh-folders">
+              <legend>점검할 lock 파일 (폴더별)</legend>
+              {found.folders.map((f) => {
+                const note = folderNote(f, found.folders);
+                return (
+                  <div key={f.dir || "."} className="gh-folder">
+                    <p className="gh-dir">
+                      <span aria-hidden="true">▸ </span>
+                      {f.dir ? <code>{f.dir}/</code> : <span>루트</span>}
+                    </p>
+                    {f.files
+                      .filter((x) => x.supported)
+                      .map((x) => (
+                        <label key={x.path} className="check">
+                          <input type="radio" name={`${ids}-path`} value={x.path} checked={path === x.path} onChange={() => pickPath(x.path)} />
+                          <code>{x.name}</code>
+                          <span className="tag t-manual">{KIND_LABEL[x.kind]}</span>
+                        </label>
+                      ))}
+                    {note && <p className="mut gh-small">{note}</p>}
+                  </div>
+                );
+              })}
+              {found.truncated && <p className="mut gh-small">파일이 많아 일부만 보여 줍니다.</p>}
+            </fieldset>
           )}
           <label htmlFor={`${ids}-name`}>프로젝트 이름</label>
           <input id={`${ids}-name`} value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />

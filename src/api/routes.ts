@@ -228,7 +228,7 @@ export const githubLockfilesRoute = createRoute({
   path: "/api/github/lockfiles",
   tags: ["GitHub"],
   security: bearer,
-  description: "레포 기본 브랜치에서 package-lock.json 경로 찾기 (node_modules 제외, 최대 50개)",
+  description: "레포 기본 브랜치에서 패키지 파일(lock 파일·package.json)을 폴더별로 찾기 (node_modules·숨김 폴더 제외)",
   request: { query: GithubLockfilesQuerySchema },
   responses: {
     200: json(GithubLockfilesResponseSchema, "경로"),

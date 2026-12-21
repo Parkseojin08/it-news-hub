@@ -1,6 +1,7 @@
 import { createHmac, createSign } from "node:crypto";
 import { safeEqual } from "./auth";
 import { fetchWithTimeout, HttpError, type FetchLike } from "./http";
+import { LOCK_FILE_NAMES } from "./lockfile";
 
 /**
  * GitHub App 연동 (레포에서 package-lock.json 가져오기).
@@ -56,13 +57,50 @@ export const MAX_LOCK_BYTES = 15 * 1024 * 1024;
 /** 레포 이름 (owner/name). 표시·검증용 */
 export const REPO_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 
-/** lock 파일 경로 검증: 상대 경로, .. 없음, package-lock.json 으로 끝남 */
+/** 레포에서 찾는 패키지 파일 종류. manifest(package.json)와 bun-binary(bun.lockb)는 고를 수 없고 안내만 한다 */
+export type PackageFileKind = "npm" | "yarn" | "pnpm" | "bun" | "bun-binary" | "manifest";
+const FILE_KIND: Record<string, PackageFileKind> = {
+  "package-lock.json": "npm",
+  "npm-shrinkwrap.json": "npm",
+  "yarn.lock": "yarn",
+  "pnpm-lock.yaml": "pnpm",
+  "bun.lock": "bun",
+  "bun.lockb": "bun-binary",
+  "package.json": "manifest",
+};
+export interface PackageFolder {
+  /** 레포 안 폴더 ("" = 루트) */
+  dir: string;
+  files: { path: string; name: string; kind: PackageFileKind; supported: boolean }[];
+}
+
+/** lock 파일 경로 검증: 상대 경로, .. 없음, node_modules 밖, 점검할 수 있는 lock 파일 이름 */
 export function isLockPath(p: string): boolean {
   if (p.length > 400 || p.startsWith("/") || p.includes("\\")) return false;
   const parts = p.split("/");
   if (parts.some((x) => x === "" || x === "." || x === "..")) return false;
   if (parts.includes("node_modules")) return false;
-  return parts[parts.length - 1] === "package-lock.json";
+  return (LOCK_FILE_NAMES as readonly string[]).includes(parts[parts.length - 1]!);
+}
+
+/** 트리의 파일 경로들 → 패키지 파일이 있는 폴더별 묶음 (루트 먼저, 얕은 폴더부터) */
+export function groupPackageFiles(paths: string[]): PackageFolder[] {
+  const byDir = new Map<string, PackageFolder>();
+  for (const path of paths) {
+    const parts = path.split("/");
+    if (parts.includes("node_modules") || parts.some((x) => x.startsWith(".") && x !== ".")) continue;
+    const name = parts[parts.length - 1]!;
+    const kind = FILE_KIND[name];
+    if (!kind) continue;
+    const dir = parts.slice(0, -1).join("/");
+    const f = byDir.get(dir) ?? { dir, files: [] };
+    f.files.push({ path, name, kind, supported: kind !== "manifest" && kind !== "bun-binary" });
+    byDir.set(dir, f);
+  }
+  const order = Object.keys(FILE_KIND);
+  return [...byDir.values()]
+    .map((f) => ({ ...f, files: f.files.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name)) }))
+    .sort((a, b) => (a.dir === "" ? -1 : b.dir === "" ? 1 : a.dir.split("/").length - b.dir.split("/").length || (a.dir < b.dir ? -1 : 1)));
 }
 
 /** GitHub 웹훅 서명 확인 (X-Hub-Signature-256: sha256=<hex>) */
@@ -192,15 +230,14 @@ export class GitHubApp {
     return { installationId, id: r.id, fullName: r.full_name, private: !!r.private, defaultBranch: r.default_branch };
   }
 
-  /** 브랜치 안의 package-lock.json 경로들 (node_modules 제외, 최대 50개) */
-  async findLockfiles(installationId: number, repoId: number, branch: string): Promise<{ paths: string[]; truncated: boolean }> {
+  /** 브랜치 안의 패키지 파일(lock 파일·package.json)을 폴더별로 (node_modules·숨김 폴더 제외, 최대 100개 폴더) */
+  async findPackageFiles(installationId: number, repoId: number, branch: string): Promise<{ folders: PackageFolder[]; truncated: boolean }> {
     const j = await this.asInstallation<{ tree: { path: string; type: string }[]; truncated: boolean }>(
       installationId,
       `${API}/repositories/${repoId}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
     );
-    const paths = j.tree.filter((t) => t.type === "blob" && isLockPath(t.path)).map((t) => t.path);
-    paths.sort((a, b) => a.split("/").length - b.split("/").length || (a < b ? -1 : 1));
-    return { paths: paths.slice(0, 50), truncated: j.truncated || paths.length > 50 };
+    const folders = groupPackageFiles(j.tree.filter((t) => t.type === "blob").map((t) => t.path));
+    return { folders: folders.slice(0, 100), truncated: j.truncated || folders.length > 100 };
   }
 
   private contentsUrl(repoId: number, path: string, ref: string) {

@@ -63,7 +63,7 @@ export function FixCommands({ results }: Props) {
           <h2 id={hid}>고치는 명령어</h2>
           <p className="mut">
             package.json 이 있는 프로젝트 폴더의 터미널에 붙여 넣으세요. 여러 줄을 한 번에 붙여 넣으면 차례로 실행됩니다 (bash, zsh, PowerShell, cmd).
-            실행한 뒤 새 package-lock.json 을 다시 올리면 해결됐는지 확인됩니다.
+            실행한 뒤 새 lock 파일을 다시 올리면(레포를 연결했다면 push 하면) 해결됐는지 확인됩니다.
           </p>
         </div>
         <div className="row">
@@ -154,7 +154,7 @@ export function FixCommands({ results }: Props) {
       {plan.noPlacement > 0 && (
         <p className="alert warn">
           <span>
-            {plan.noPlacement}개는 의존성 위치 정보가 없어 명령어를 만들지 못했습니다. npm 7 이상이 만든 package-lock.json 을 다시 올려 주세요.
+            {plan.noPlacement}개는 의존성 위치 정보가 없어 명령어를 만들지 못했습니다. 고치는 명령어는 npm 7 이상이 만든 package-lock.json 에서만 만듭니다 (yarn·pnpm·bun lock 은 표의 권장 버전을 참고하세요).
           </span>
         </p>
       )}

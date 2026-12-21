@@ -1,6 +1,6 @@
 import { createClient, type Session } from "@supabase/supabase-js";
 import { friendlyError, parsePkgList } from "./lib";
-import type { FeedItem, GithubRepo, GithubStatus, PackageResult, Pkg, ProjectSaveResponse, ProjectSummary, ReportList, SourceInfo } from "./types";
+import type { FeedItem, GithubRepo, GithubStatus, PackageFolder, PackageResult, Pkg, ProjectSaveResponse, ProjectSummary, ReportList, SourceInfo } from "./types";
 export type { FeedItem, PackageResult, Pkg, ReportList, SourceInfo, Vuln } from "./types";
 
 const API = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
@@ -75,7 +75,7 @@ export const api = {
   githubLink: (code: string) => call<GithubStatus>("/api/github/link", { method: "POST", body: JSON.stringify({ code }) }),
   githubRepos: () => call<{ repos: GithubRepo[]; failed: string[] }>("/api/github/repos"),
   githubLockfiles: (installationId: number, repoId: number) =>
-    call<{ repo: GithubRepo; paths: string[]; truncated: boolean }>(`/api/github/lockfiles?installationId=${installationId}&repoId=${repoId}`),
+    call<{ repo: GithubRepo; folders: PackageFolder[]; truncated: boolean }>(`/api/github/lockfiles?installationId=${installationId}&repoId=${repoId}`),
   createFromRepo: (body: { installationId: number; repoId: number; path: string; name?: string }) =>
     call<ProjectSaveResponse>("/api/projects/from-repo", { method: "POST", body: JSON.stringify(body) }),
   syncProject: (id: string) =>

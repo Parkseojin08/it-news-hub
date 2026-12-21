@@ -502,7 +502,7 @@ export function createApp(deps: AppDeps) {
     if (!(await ownsInstallation(requireUser(c)!.id, installationId))) return send(c, { error: "연결하지 않은 GitHub 설치입니다" }, 403);
     try {
       const repo = await github.getRepo(installationId, Number(q.repoId));
-      const found = await github.findLockfiles(installationId, repo.id, repo.defaultBranch);
+      const found = await github.findPackageFiles(installationId, repo.id, repo.defaultBranch);
       return send(c, { repo, ...found });
     } catch (e) {
       return send(c, { error: githubErrorMessage(e) }, 404);
@@ -513,7 +513,7 @@ export function createApp(deps: AppDeps) {
     if (!github) return noGithub(c);
     const user = requireUser(c)!;
     const body = c.req.valid("json");
-    if (!isLockPath(body.path)) return send(c, { error: "package-lock.json 경로가 아닙니다" }, 400);
+    if (!isLockPath(body.path)) return send(c, { error: "점검할 수 있는 lock 파일 경로가 아닙니다 (package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, bun.lock)" }, 400);
     if (!(await ownsInstallation(user.id, body.installationId))) return send(c, { error: "연결하지 않은 GitHub 설치입니다" }, 403);
     let repoInfo, meta, text;
     try {

@@ -145,3 +145,66 @@ function resolveFrom(packages: Record<string, any>, from: string, dep: string): 
   }
   return null;
 }
+
+/** yarn·pnpm 처럼 설치 경로 대신 "이름@버전" 그래프로 기록하는 lock 의 위치 계산 */
+export interface LockGraph {
+  nodes: Map<string, { name: string; version: string }>;
+  /** from → to (이름@버전), range 는 from 이 선언한 범위 (모르면 null) */
+  edges: { from: string; to: string; range: string | null }[];
+  /** 루트·워크스페이스가 직접 선언한 의존성. alias 는 선언한 이름이 실제 이름과 다를 때 */
+  direct: { to: string; workspace: string; kind: Placement["direct"][number]["kind"]; alias?: string | null }[];
+}
+
+export function placementsFromGraph(g: LockGraph, pm: NonNullable<Placement["pm"]>): Map<string, Placement> {
+  const out = new Map<string, Placement>();
+  const parents = new Map<string, Set<string>>();
+  const ranges = new Map<string, Set<string>>();
+  const children = new Map<string, string[]>();
+  for (const e of g.edges) {
+    const from = g.nodes.get(e.from);
+    if (!from || !g.nodes.has(e.to)) continue;
+    if (!parents.has(e.to)) parents.set(e.to, new Set());
+    parents.get(e.to)!.add(from.name);
+    if (e.range) {
+      if (!ranges.has(e.to)) ranges.set(e.to, new Set());
+      ranges.get(e.to)!.add(e.range);
+    }
+    children.set(e.from, [...(children.get(e.from) ?? []), e.to]);
+  }
+  const direct = new Map<string, Placement["direct"]>();
+  const alias = new Map<string, string>();
+  for (const d of g.direct) {
+    if (!g.nodes.has(d.to)) continue;
+    const list = direct.get(d.to) ?? [];
+    if (!list.some((x) => x.workspace === d.workspace)) list.push({ workspace: d.workspace, kind: d.kind });
+    direct.set(d.to, list);
+    if (d.alias) alias.set(d.to, d.alias);
+  }
+  // 직접 의존성에서 내려가며 닿는 직접 의존성 이름을 모은다
+  const roots = new Map<string, Set<string>>();
+  for (const start of direct.keys()) {
+    const name = g.nodes.get(start)!.name;
+    const stack = [start];
+    const seen = new Set<string>();
+    while (stack.length) {
+      const cur = stack.pop()!;
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      if (!roots.has(cur)) roots.set(cur, new Set());
+      roots.get(cur)!.add(name);
+      for (const c of children.get(cur) ?? []) stack.push(c);
+    }
+  }
+  for (const id of g.nodes.keys()) {
+    out.set(id, {
+      direct: (direct.get(id) ?? []).sort((a, b) => (a.workspace < b.workspace ? -1 : a.workspace > b.workspace ? 1 : 0)),
+      parents: [...(parents.get(id) ?? [])].sort().slice(0, 5),
+      ranges: [...(ranges.get(id) ?? [])].sort().slice(0, 50),
+      roots: [...(roots.get(id) ?? [])].sort().slice(0, 20),
+      devOnly: false,
+      alias: alias.get(id) ?? null,
+      pm,
+    });
+  }
+  return out;
+}

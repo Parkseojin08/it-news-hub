@@ -22,7 +22,7 @@ export const PlacementSchema = z
     roots: z.array(z.string().max(214)).max(20).openapi({ description: "이 설치본에 닿는 직접 의존성 이름" }),
     devOnly: z.boolean(),
     alias: z.string().max(214).nullable(),
-    pm: z.enum(["npm", "bun"]).optional().openapi({ description: "이 위치를 읽은 lock 의 패키지 관리자 (없으면 npm)" }),
+    pm: z.enum(["npm", "bun", "yarn", "yarn-berry", "pnpm"]).optional().openapi({ description: "이 위치를 읽은 lock 의 패키지 관리자 (없으면 npm)" }),
   })
   .openapi("Placement");
 

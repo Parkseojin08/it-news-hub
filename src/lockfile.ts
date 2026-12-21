@@ -1,5 +1,5 @@
 import semver from "semver";
-import { buildPlacements, mergePlacement } from "./placement";
+import { buildPlacements, mergePlacement, placementsFromGraph, type LockGraph } from "./placement";
 import type { PackageRef, Placement } from "./types";
 
 /** 읽을 수 있는 lock 파일 형식 */
@@ -241,66 +241,168 @@ function parseBun(obj: Record<string, unknown>): LockParseResult {
 }
 
 /**
- * yarn.lock (v1·berry). 항목 머리줄("a@^1, a@^1.2":) 아래 2칸 들여쓴 version·resolved·resolution 만 읽는다.
- * v1 은 version + resolved 주소, berry 는 resolution("이름@npm:버전") 으로 레지스트리 여부를 판단한다.
+ * yarn.lock (v1·berry). 항목 머리줄("a@^1, a@^1.2":) 아래 2칸 들여쓴 version·resolved·resolution 과
+ * 4칸 들여쓴 dependencies 를 읽는다. v1 은 version + resolved 주소, berry 는 resolution("이름@npm:버전") 으로 레지스트리 여부를 판단한다.
+ * 고치는 명령어용 위치: 항목끼리의 의존 관계(디스크립터 → 항목)로 계산한다.
+ *   berry: 워크스페이스 항목("이름@workspace:경로")의 의존성이 직접 의존성
+ *   v1: lock 에 package.json 정보가 없어 다른 항목이 쓰지 않는 디스크립터를 직접 의존성으로 본다
  */
 function parseYarn(text: string): LockParseResult {
   const c = collector();
   const berry = /^__metadata:\s*$/m.test(text);
   const meta = /^__metadata:\s*\n\s+version:\s*(\d+)/m.exec(text);
-  let header: string | null = null;
-  let fields: Record<string, string> = {};
-  const flush = () => {
-    if (header === null || header === "__metadata") return;
-    const firstSpec = unquote(header.split(",")[0]!);
-    const sp = splitSpec(firstSpec);
-    if (!sp) return;
+  type Entry = { descriptors: string[]; fields: Record<string, string>; deps: [string, string][] };
+  const entries: Entry[] = [];
+  let cur: Entry | null = null;
+  let inDeps = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim() || line.startsWith("#")) continue;
+    if (!line.startsWith(" ") && line.endsWith(":")) {
+      const header = line.slice(0, -1).trim();
+      cur = header === "__metadata" ? null : { descriptors: header.split(",").map((d) => unquote(d)), fields: {}, deps: [] };
+      if (cur) entries.push(cur);
+      inDeps = false;
+      continue;
+    }
+    if (!cur) continue;
+    const f = /^ {2}(version|resolved|resolution):?\s+(.+)$/.exec(line);
+    if (f) {
+      cur.fields[f[1]!] = unquote(f[2]!);
+      inDeps = false;
+      continue;
+    }
+    if (/^ {2}\S/.test(line)) {
+      inDeps = /^ {2}(dependencies|optionalDependencies):\s*$/.test(line);
+      continue;
+    }
+    if (inDeps) {
+      const d = /^ {4}("?)(.+?)\1:?\s+"?([^"]+)"?\s*$/.exec(line);
+      if (d) cur.deps.push([d[2]!, d[3]!]);
+    }
+  }
+
+  // 항목 → 레지스트리 이름·버전 (아니면 null)
+  const resolveEntry = (e: Entry): { name: string; version: string } | "workspace" | null => {
+    const sp = splitSpec(e.descriptors[0] ?? "");
+    if (!sp) return null;
     if (berry) {
-      const res = fields.resolution ? splitSpec(fields.resolution) : null;
-      if (!res) return;
+      const res = e.fields.resolution ? splitSpec(e.fields.resolution) : null;
+      if (!res) return null;
       let [name, src] = res;
       if (src.startsWith("patch:")) {
         // 패치한 레지스트리 패키지: "patch:이름@npm%3A1.2.3#..." → 원래 버전으로 본다
         const inner = splitSpec(decodeURIComponent(src.slice(6).split("#")[0]!));
-        if (!inner) return c.skip(name, src);
+        if (!inner) {
+          c.skip(name, src);
+          return null;
+        }
         [name, src] = inner;
       }
-      if (/^(workspace):/.test(src)) return;
-      if (src.startsWith("npm:") && isExactRegistryVersion(src.slice(4))) return c.add(name, src.slice(4));
-      return c.skip(name, src);
+      if (src.startsWith("workspace:")) return "workspace";
+      if (src.startsWith("npm:") && isExactRegistryVersion(src.slice(4))) return { name, version: src.slice(4) };
+      c.skip(name, src);
+      return null;
     }
     let [name, range] = sp;
     if (range.startsWith("npm:")) {
       const real = splitSpec(range.slice(4)); // 별칭 "x@npm:실제이름@범위"
       if (real) [name, range] = real;
     }
-    const resolved = fields.resolved ?? "";
-    if (NON_REGISTRY.test(range) || NON_REGISTRY_URL.test(resolved)) return c.skip(name, resolved || range);
-    c.add(name, fields.version);
-  };
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim() || line.startsWith("#")) continue;
-    if (!line.startsWith(" ") && line.endsWith(":")) {
-      flush();
-      header = line.slice(0, -1).trim();
-      fields = {};
-      continue;
+    const resolved = e.fields.resolved ?? "";
+    if (NON_REGISTRY.test(range) || NON_REGISTRY_URL.test(resolved)) {
+      c.skip(name, resolved || range);
+      return null;
     }
-    const m = /^ {2}(version|resolved|resolution):?\s+(.+)$/.exec(line);
-    if (m) fields[m[1]!] = unquote(m[2]!);
+    return isExactRegistryVersion(e.fields.version) ? { name, version: e.fields.version } : (c.skip(name, e.fields.version ?? range), null);
+  };
+
+  const g: LockGraph = { nodes: new Map(), edges: [], direct: [] };
+  const byDescriptor = new Map<string, string>(); // 디스크립터 → 노드 id
+  const resolved: { e: Entry; r: ReturnType<typeof resolveEntry> }[] = entries.map((e) => ({ e, r: resolveEntry(e) }));
+  for (const { e, r } of resolved) {
+    if (!r || r === "workspace") continue;
+    const id = `${r.name}@${r.version}`;
+    g.nodes.set(id, r);
+    for (const d of e.descriptors) byDescriptor.set(d, id);
   }
-  flush();
+  const descriptorOf = (dep: string, range: string) => `${dep}@${berry && !/^[a-z]+:/.test(range) ? `npm:${range}` : range}`;
+  const rangeOf = (range: string) => {
+    const r = range.replace(/^npm:/, "");
+    return semver.validRange(r) ? r : null;
+  };
+  const referenced = new Set<string>();
+  for (const { e, r } of resolved) {
+    if (!r) continue;
+    for (const [dep, range] of e.deps) {
+      const to = byDescriptor.get(descriptorOf(dep, range));
+      if (!to) continue;
+      if (r === "workspace") {
+        const ws = (splitSpec(e.fields.resolution ?? "")?.[1] ?? "workspace:.").slice("workspace:".length);
+        const real = g.nodes.get(to)!.name;
+        g.direct.push({ to, workspace: ws === "." ? "" : ws, kind: "prod", alias: real !== dep ? dep : null });
+      } else {
+        g.edges.push({ from: `${r.name}@${r.version}`, to, range: rangeOf(range) });
+        referenced.add(descriptorOf(dep, range));
+      }
+    }
+  }
+  if (!berry) {
+    // v1: 다른 항목이 쓰지 않는 디스크립터 = package.json 에 적힌 직접 의존성
+    for (const { e, r } of resolved) {
+      if (!r || r === "workspace") continue;
+      const top = e.descriptors.filter((d) => !referenced.has(d));
+      if (!top.length) continue;
+      const declared = splitSpec(top[0]!)?.[0] ?? r.name;
+      g.direct.push({ to: `${r.name}@${r.version}`, workspace: "", kind: "prod", alias: declared !== r.name ? declared : null });
+    }
+  }
+  const placements = placementsFromGraph(g, berry ? "yarn-berry" : "yarn");
+  for (const [id, n] of g.nodes) c.add(n.name, n.version, placements.get(id));
   return c.finish("yarn", berry ? Number(meta?.[1] ?? 0) : 1);
+}
+
+/**
+ * pnpm-lock.yaml 의 필요한 부분만 읽는 작은 YAML 해석 (들여쓰기 맵, "키: 값", 인용 키). 흐름 표기({…}, […])는 문자열로 둔다.
+ */
+function parseYamlLite(text: string): Record<string, any> {
+  const root: Record<string, any> = {};
+  const stack: { indent: number; obj: Record<string, any> }[] = [{ indent: -1, obj: root }];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim() || line.trimStart().startsWith("#") || line.trimStart().startsWith("- ")) continue;
+    const indent = line.length - line.trimStart().length;
+    const m = /^\s*('[^']*'|"[^"]*"|[^:]+?):(?:\s+(.*))?$/.exec(line);
+    if (!m) continue;
+    while (stack.length > 1 && stack[stack.length - 1]!.indent >= indent) stack.pop();
+    const parent = stack[stack.length - 1]!.obj;
+    const key = unquote(m[1]!);
+    if (m[2] === undefined || m[2] === "") {
+      const child: Record<string, any> = {};
+      parent[key] = child;
+      stack.push({ indent, obj: child });
+    } else parent[key] = unquote(m[2]);
+  }
+  return root;
 }
 
 /**
  * pnpm-lock.yaml (v5~v9). 맨 위 packages: 아래 2칸 들여쓴 키만 읽는다.
  * v9 "이름@버전", v6 "/이름@버전(peer)", v5 "/이름/버전_peer". 버전이 정확한 semver 가 아니면(git·tarball·file) 제외 목록으로.
+ * 고치는 명령어용 위치: importers(또는 단일 프로젝트의 dependencies)가 직접 의존성, snapshots(v9)·packages(v5·v6)의 dependencies 가 관계.
  */
 function parsePnpm(text: string): LockParseResult {
   const c = collector();
   const lv = Number(/^lockfileVersion:\s*['"]?([\d.]+)/m.exec(text)?.[1] ?? 0);
+  /** 패키지 키 → [이름, 버전] (v5 는 이름/버전_peer, v6·v9 는 이름@버전(peer)) */
+  const keyToSpec = (raw: string): [string, string] | null => {
+    let key = raw;
+    const registryKey = key.startsWith("/");
+    if (registryKey) key = key.slice(1);
+    key = key.split("(")[0]!;
+    const v5 = lv < 6 && registryKey ? /^((?:@[^/]+\/)?[^/@]+)\/(\d+\.\d+\.\d+[^/_]*)(?:_.*)?$/.exec(key) : null;
+    return v5 ? [v5[1]!, v5[2]!] : splitSpec(key);
+  };
   let inPackages = false;
+  const ids = new Map<string, { name: string; version: string }>();
   for (const line of text.split(/\r?\n/)) {
     if (/^\S/.test(line)) {
       inPackages = /^packages:\s*$/.test(line);
@@ -309,21 +411,64 @@ function parsePnpm(text: string): LockParseResult {
     if (!inPackages) continue;
     const m = /^ {2}(\S.*):\s*$/.exec(line);
     if (!m) continue;
-    let key = unquote(m[1]!);
-    const registryKey = key.startsWith("/");
-    if (registryKey) key = key.slice(1);
-    key = key.split("(")[0]!;
-    // v5 이하: "이름/버전_peer@버전" (버전 뒤 _ 부터는 peer 표시)
-    const v5 = lv < 6 && registryKey ? /^((?:@[^/]+\/)?[^/@]+)\/(\d+\.\d+\.\d+[^/_]*)(?:_.*)?$/.exec(key) : null;
-    const sp: [string, string] | null = v5 ? [v5[1]!, v5[2]!] : splitSpec(key);
+    const key = unquote(m[1]!);
+    const sp = keyToSpec(key);
     if (!sp) {
       c.skip(key, key);
       continue;
     }
     const [name, version] = sp;
-    if (isExactRegistryVersion(version)) c.add(name, version);
+    if (isExactRegistryVersion(version)) ids.set(`${name}@${version}`, { name, version });
     else c.skip(name, version);
   }
+
+  let placements: Map<string, Placement> | null = null;
+  try {
+    const y = parseYamlLite(text);
+    const g: LockGraph = { nodes: ids, edges: [], direct: [] };
+    /** 의존성 값("1.2.3(peer)", "실제이름@1.2.3", v5 "1.2.3_peer") → 노드 id */
+    const target = (dep: string, value: unknown): string | null => {
+      if (typeof value !== "string") return null;
+      let v = value.split("(")[0]!;
+      if (lv < 6) v = v.split("_")[0]!;
+      if (v.startsWith("/")) return keyToSpec(v) ? keyToSpec(v)!.join("@") : null;
+      const alias = splitSpec(v);
+      const id = alias && !isExactRegistryVersion(v) ? v : `${dep}@${v}`;
+      return ids.has(id) ? id : null;
+    };
+    const KINDS: [string, Placement["direct"][number]["kind"]][] = [
+      ["dependencies", "prod"],
+      ["devDependencies", "dev"],
+      ["optionalDependencies", "optional"],
+    ];
+    const importers: Record<string, any> = y.importers ?? { ".": y };
+    for (const [ip, imp] of Object.entries(importers)) {
+      for (const [field, kind] of KINDS) {
+        for (const [dep, spec] of Object.entries((imp?.[field] ?? {}) as Record<string, any>)) {
+          const to = target(dep, typeof spec === "object" ? spec.version : spec);
+          if (!to) continue;
+          g.direct.push({ to, workspace: ip === "." ? "" : ip, kind, alias: ids.get(to)!.name !== dep ? dep : null });
+        }
+      }
+    }
+    const graphSection: Record<string, any> = y.snapshots ?? y.packages ?? {};
+    for (const [key, entry] of Object.entries(graphSection)) {
+      const sp = keyToSpec(key);
+      if (!sp || !entry || typeof entry !== "object") continue;
+      const from = sp.join("@");
+      if (!ids.has(from)) continue;
+      for (const field of ["dependencies", "optionalDependencies"]) {
+        for (const [dep, v] of Object.entries((entry[field] ?? {}) as Record<string, unknown>)) {
+          const to = target(dep, v);
+          if (to) g.edges.push({ from, to, range: null }); // pnpm lock 은 하위 의존성의 범위를 남기지 않는다
+        }
+      }
+    }
+    placements = placementsFromGraph(g, "pnpm");
+  } catch {
+    placements = null; // 위치를 못 읽어도 점검은 한다 (명령어만 못 만든다)
+  }
+  for (const [id, n] of ids) c.add(n.name, n.version, placements?.get(id));
   return c.finish("pnpm", lv);
 }
 

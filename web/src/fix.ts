@@ -59,10 +59,52 @@ export interface FixPlan {
 
 type Kind = Placement["direct"][number]["kind"];
 type Pm = NonNullable<Placement["pm"]>;
-/** 패키지 관리자별 설치 명령. 워크스페이스는 npm 은 -w, bun 은 --cwd */
-const INSTALL: Record<Pm, { cmd: string; flag: Record<Kind, string>; ws: (w: string) => string; reinstall: string }> = {
-  npm: { cmd: "npm install", flag: { prod: "", dev: " -D", optional: " -O", peer: " --save-peer" }, ws: (w) => ` -w ${w}`, reinstall: "npm install" },
-  bun: { cmd: "bun add", flag: { prod: "", dev: " -d", optional: " --optional", peer: " --peer" }, ws: (w) => ` --cwd ${w}`, reinstall: "bun install" },
+/**
+ * 패키지 관리자별 명령.
+ * - install: 직접 의존성 올리기. yarn 은 upgrade·up 이 의존성 종류(dev 등)를 그대로 두므로 종류·워크스페이스 옵션이 없다
+ * - update: 범위 안 하위 의존성 올리기 (npm update, yarn berry up -R). 없으면 overrides 로
+ * - override: package.json 에 버전 강제. byVersion 이면 "이름@현재버전" 으로 그 설치본만, 아니면 이름 단위
+ */
+interface PmCommands {
+  install: (kind: Kind, specs: string, ws: string) => string;
+  /** 같은 줄로 묶는 기준 (yarn 은 종류·워크스페이스와 상관없이 한 줄) */
+  lineKey: (kind: Kind, ws: string) => string;
+  update: ((names: string) => string) | null;
+  override: { field: string; byVersion: boolean; key: (name: string, version: string) => string; reinstall: string };
+}
+const flagged = (cmd: string, flags: Record<Kind, string>, wsOpt: (w: string) => string): PmCommands["install"] => (kind, specs, ws) =>
+  `${cmd}${flags[kind]} ${specs}${ws ? wsOpt(ws) : ""}`;
+const PM: Record<Pm, PmCommands> = {
+  npm: {
+    install: flagged("npm install", { prod: "", dev: " -D", optional: " -O", peer: " --save-peer" }, (w) => ` -w ${w}`),
+    lineKey: (k, w) => `${w}|${k}`,
+    update: (n) => `npm update ${n}`,
+    override: { field: "overrides", byVersion: true, key: (n, v) => `${n}@${v}`, reinstall: "npm install" },
+  },
+  bun: {
+    install: flagged("bun add", { prod: "", dev: " -d", optional: " --optional", peer: " --peer" }, (w) => ` --cwd ${w}`),
+    lineKey: (k, w) => `${w}|${k}`,
+    update: null, // bun update 는 직접 의존성만 다룬다
+    override: { field: "overrides", byVersion: false, key: (n) => n, reinstall: "bun install" },
+  },
+  pnpm: {
+    install: flagged("pnpm add", { prod: "", dev: " -D", optional: " -O", peer: " --save-peer" }, (w) => ` --dir ${w}`),
+    lineKey: (k, w) => `${w}|${k}`,
+    update: null, // pnpm lock 은 하위 의존성의 범위를 남기지 않아 범위 안인지 알 수 없다
+    override: { field: "pnpm.overrides", byVersion: true, key: (n, v) => `${n}@${v}`, reinstall: "pnpm install" },
+  },
+  yarn: {
+    install: (_k, specs) => `yarn upgrade ${specs}`,
+    lineKey: () => "",
+    update: null, // yarn v1 은 하위 의존성만 올리는 명령이 없다
+    override: { field: "resolutions", byVersion: false, key: (n) => n, reinstall: "yarn install" },
+  },
+  "yarn-berry": {
+    install: (_k, specs) => `yarn up ${specs}`,
+    lineKey: () => "",
+    update: (n) => `yarn up -R ${n}`,
+    override: { field: "resolutions", byVersion: true, key: (n, v) => `${n}@npm:${v}`, reinstall: "yarn install" },
+  },
 };
 /** 버전 비교 (숫자는 숫자로) */
 const newer = (a: string, b: string) => (a.localeCompare(b, "en", { numeric: true }) >= 0 ? a : b);
@@ -86,10 +128,10 @@ const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? 
 export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean }): FixPlan {
   // 줄 단위 묶음: 같은 그룹·워크스페이스·의존성 종류면 한 줄에 모은다
   const installs = new Map<string, { group: "direct" | "major"; pm: Pm; workspace: string; kind: Kind; specs: string[] }>();
-  const updates: string[] = [];
-  const overrides: string[] = [];
-  /** bun 은 최상위 overrides 만 읽는다 (이름 → 올릴 버전). 같은 이름이 여러 버전이면 높은 쪽 */
-  const bunOverrides = new Map<string, string>();
+  /** 패키지 관리자 → 범위 안에서 올릴 하위 의존성 이름 */
+  const updates = new Map<Pm, string[]>();
+  /** 패키지 관리자 → overrides 키 → 올릴 버전 (이름 단위면 같은 이름 여러 버전 중 높은 쪽) */
+  const overrides = new Map<Pm, Map<string, string>>();
   const items: Record<GroupId, FixItem[]> = { direct: [], update: [], override: [], major: [] };
   const manual: ManualItem[] = [];
   let noPlacement = 0;
@@ -144,8 +186,9 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
       }
       const group = isBreaking(r.version, to, r.majorChange) ? "major" : "direct";
       for (const d of via.direct) {
-        const key = `${group}|${pm}|${d.workspace}|${d.kind}`;
+        const key = `${group}|${pm}|${PM[pm].lineKey(d.kind, d.workspace)}`;
         const line = installs.get(key) ?? { group, pm, workspace: d.workspace, kind: d.kind, specs: [] };
+        if (line.specs.includes(`"${r.name}@^${to}"`)) continue;
         // ^권장 버전: 그 버전 이상 같은 범위의 최신을 설치한다. 최소 수정 버전에 고정하면
         // 그 버전이 끌고 오는 하위 패키지가 여전히 취약해 한 번 더 고쳐야 하는 경우가 많다.
         // 따옴표: cmd 의 ^ 이스케이프와 zsh 의 ^ 글롭을 피한다 (bash·zsh·PowerShell·cmd 공통)
@@ -158,17 +201,22 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
           ? `${via.parents.join(", ")} 아래에는 옛 버전이 따로 남을 수 있음`
           : "";
       items[group].push({ name: r.name, from: r.version, to, kev, note: [where, stale].filter(Boolean).join(" · ") });
-    } else if (pm === "npm" && r.fitsParents === true) {
-      // npm update 는 하위 의존성도 범위 안에서 올린다 (bun update 는 직접 의존성만 다룬다)
-      if (!updates.includes(r.name)) updates.push(r.name);
+    } else if (PM[pm].update && r.fitsParents === true) {
+      // npm update·yarn up -R 은 하위 의존성도 선언된 범위 안에서 올린다
+      const list = updates.get(pm) ?? [];
+      if (!list.includes(r.name)) list.push(r.name);
+      updates.set(pm, list);
       items.update.push({ name: r.name, from: r.version, to, kev, note: [`${via.parents.join(", ")} 의 범위 안`, devNote].filter(Boolean).join(" · ") });
     } else if (via.roots.some((n) => upgrading.has(n))) {
       waiting.push({ name: r.name, version: r.version, kev, via: via.roots.filter((n) => upgrading.has(n)) });
       continue;
     } else {
-      // npm 은 "이름@현재버전" 으로 그 설치본만, bun 은 최상위 이름으로만 지정할 수 있다
-      if (pm === "bun") bunOverrides.set(r.name, newer(to, bunOverrides.get(r.name) ?? to));
-      else overrides.push(`npm pkg set "overrides[${r.name}@${r.version}]=^${to}"`);
+      // npm·pnpm·yarn berry 는 "이름@현재버전" 으로 그 설치본만, bun·yarn v1 은 이름 단위로만 지정할 수 있다
+      const o = PM[pm].override;
+      const map = overrides.get(pm) ?? new Map<string, string>();
+      const k = o.key(r.name, r.version);
+      map.set(k, newer(to, map.get(k) ?? to));
+      overrides.set(pm, map);
       const why = via.parents.length ? `${via.parents.join(", ")} 가 허용하는 범위(${via.ranges.join(", ")}) 밖` : "상위 범위를 알 수 없음";
       items.override.push({ name: r.name, from: r.version, to, kev, note: [why, devNote].filter(Boolean).join(" · ") });
     }
@@ -181,13 +229,16 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
       .sort((a, b) =>
         a.pm !== b.pm ? (a.pm < b.pm ? 1 : -1) : a.workspace === b.workspace ? KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) : a.workspace < b.workspace ? -1 : 1,
       )
-      .map((l) => `${INSTALL[l.pm].cmd}${INSTALL[l.pm].flag[l.kind]} ${[...l.specs].sort().join(" ")}${l.workspace ? INSTALL[l.pm].ws(l.workspace) : ""}`);
-  const overrideLines = [
-    ...overrides,
-    ...(overrides.length ? ["npm install"] : []),
-    ...[...bunOverrides].sort(([a], [b]) => (a < b ? -1 : 1)).map(([n, to]) => `npm pkg set "overrides[${n}]=^${to}"`),
-    ...(bunOverrides.size ? ["bun install"] : []),
-  ];
+      .map((l) => PM[l.pm].install(l.kind, [...l.specs].sort().join(" "), l.workspace));
+  // package.json 편집은 도구와 상관없이 npm pkg set 으로 (Node 가 있으면 어디서나 같은 결과)
+  const pmOrder = (m: Map<Pm, unknown>) => [...m.keys()].sort();
+  const overrideLines = pmOrder(overrides).flatMap((pm) => {
+    const o = PM[pm].override;
+    const keys = [...overrides.get(pm)!].sort(([a], [b]) => (a < b ? -1 : 1));
+    return [...keys.map(([k, to]) => `npm pkg set "${o.field}[${k}]=^${to}"`), o.reinstall];
+  });
+  const updateLines = pmOrder(updates).map((pm) => PM[pm].update!([...updates.get(pm)!].sort().join(" ")));
+  const nameOnly = pmOrder(overrides).some((pm) => !PM[pm].override.byVersion);
 
   const groups: FixGroup[] = [];
   if (items.direct.length) {
@@ -206,7 +257,7 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
       risk: "safe",
       title: "다른 패키지가 쓰는 의존성 올리기",
       desc: "상위 패키지가 허용하는 범위 안이라 package.json 을 건드리지 않고 lock 파일만 바뀝니다.",
-      lines: updates.length ? [`npm update ${[...updates].sort().join(" ")}`] : [],
+      lines: updateLines,
       items: items.update,
     });
   }
@@ -215,9 +266,10 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
       id: "override",
       risk: "check",
       title: "범위 밖이라 버전을 강제로 지정하기",
-      desc: bunOverrides.size
-        ? "package.json 에 overrides 를 넣어 그 패키지를 고친 버전으로 바꿉니다 (bun 은 이름 단위로만 지정할 수 있어 같은 이름의 모든 설치본이 바뀝니다. package.json 편집에 npm pkg 를 씁니다). 상위 패키지가 새 버전에서 동작하는지 확인하세요. 상위 패키지를 올려 해결되면 overrides 는 지워도 됩니다."
-        : "package.json 에 overrides 를 넣어 그 버전만 바꿉니다. 상위 패키지가 새 버전에서 동작하는지 확인하세요. 상위 패키지를 올려 해결되면 overrides 는 지워도 됩니다.",
+      desc:
+        "package.json 에 overrides(yarn 은 resolutions, pnpm 은 pnpm.overrides)를 넣어 버전을 강제합니다. package.json 편집은 npm pkg 로 합니다 (Node 와 함께 설치됨). " +
+        (nameOnly ? "bun·yarn v1 은 이름 단위로만 지정할 수 있어 같은 이름의 모든 설치본이 바뀝니다. " : "") +
+        "상위 패키지가 새 버전에서 동작하는지 확인하세요. 상위 패키지를 올려 해결되면 지워도 됩니다.",
       lines: overrideLines,
       items: items.override,
     });
@@ -233,6 +285,20 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
     });
   }
   return { groups, manual: manual.sort(byName), waiting, noPlacement, fixable: fixed.size };
+}
+
+/** 터미널 종류 */
+export type Shell = "unix" | "powershell" | "cmd";
+
+/**
+ * 고른 터미널에 맞게 명령을 바꾼다.
+ * - PowerShell: npm 대신 npm.cmd (실행 정책으로 npm.ps1 이 막히는 경우가 많다). 경로·따옴표는 그대로 쓴다
+ * - cmd: 경로 구분자를 \ 로, 여러 줄을 && 로 한 줄에 (cmd 는 여러 줄 붙여넣기 중 배치 파일이 끝나면 멈출 수 있다)
+ */
+export function forShell(lines: string[], shell: Shell): string[] {
+  if (shell === "unix" || lines.length === 0) return lines;
+  if (shell === "powershell") return lines.map((l) => l.replace(/^npm /, "npm.cmd "));
+  return [lines.map((l) => (l.startsWith("cd ") ? l.replace(/\//g, "\\") : l)).join(" && ")];
 }
 
 /** lock 파일 폴더로 이동하는 첫 줄. 레포 루트에서 실행한다고 보고, 형식이 특이하면 null */

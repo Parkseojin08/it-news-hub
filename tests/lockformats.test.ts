@@ -91,3 +91,27 @@ describe("bun.lock 의 의존성 위치 (고치는 명령어용)", () => {
     expect(byKey().get("strip-ansi@6.0.0")!.alias).toBe("str");
   });
 });
+
+describe("yarn·pnpm lock 의 의존성 위치 (고치는 명령어용)", () => {
+  const via = (f: string, k: string) => new Map(keys(f).packages.map((p) => [`${p.name}@${p.version}`, p.via!])).get(k)!;
+  for (const [f, pm] of [
+    [FILES.yarn, "yarn"],
+    [FILES.yarnBerry, "yarn-berry"],
+    [FILES.pnpm9, "pnpm"],
+    [FILES.pnpm6, "pnpm"],
+  ] as const) {
+    test(`${f}: 직접(express)·간접(qs, ms)·별칭(str), 관리자 ${pm}`, () => {
+      expect(via(f, "express@4.17.1")).toMatchObject({ direct: [{ workspace: "", kind: "prod" }], pm, roots: ["express"] });
+      expect(via(f, "qs@6.7.0")).toMatchObject({ direct: [], parents: ["body-parser", "express"], roots: ["express"] });
+      expect(via(f, "ms@2.1.1").parents).toEqual(["send"]);
+      expect(via(f, "strip-ansi@6.0.0").alias).toBe("str");
+    });
+  }
+  test("yarn 은 상위가 선언한 범위를 남기고(범위 안이면 yarn up -R), pnpm 은 범위가 없다", () => {
+    expect(via(FILES.yarnBerry, "qs@6.7.0").ranges).toEqual(["6.7.0"]);
+    expect(via(FILES.pnpm9, "qs@6.7.0").ranges).toEqual([]);
+  });
+  test("pnpm 은 devDependencies 를 개발용으로 안다", () => {
+    expect(via(FILES.pnpm9, "@types/node@20.1.0").direct).toEqual([{ workspace: "", kind: "dev" }]);
+  });
+});

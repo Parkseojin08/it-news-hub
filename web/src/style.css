@@ -138,6 +138,23 @@ input[type="search"]:focus, input:not([type]):focus { border-color: var(--ink); 
 .cmd code { font-size: inherit; overflow-wrap: normal; }
 .fix-g details { margin-top: 10px; font-size: 14px; }
 .fix-g summary { cursor: pointer; min-height: 32px; display: inline-flex; align-items: center; }
+/* 접기·펼치기 */
+.fold-btn { font: inherit; color: inherit; background: none; border: 0; padding: 4px 0; min-height: 36px; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; cursor: pointer; text-align: left; flex: 1 1 auto; }
+.fold-btn:hover .fold-t, .fold-btn.big:hover { text-decoration: underline; text-underline-offset: 3px; }
+.fold-btn.big { font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
+.fold-t { font-size: 16px; font-weight: 700; }
+.chev { display: inline-block; transition: transform 0.15s; font-size: 12px; color: var(--mut); transform: rotate(90deg); }
+.folded > header .chev, .fix.folded .fix-h .chev { transform: none; }
+.fix-g.folded { padding-top: 8px; padding-bottom: 8px; }
+.fold-body { margin-top: 6px; }
+.fix-count { font-size: 14px; font-weight: 500; margin-left: 4px; }
+/* 터미널 종류 */
+.seg { display: inline-flex; border: 1.5px solid var(--line); }
+.seg label { display: inline-flex; align-items: center; min-height: 36px; padding: 0 10px; font-size: 13px; cursor: pointer; color: var(--mut); }
+.seg label + label { border-left: 1.5px solid var(--line); }
+.seg label.on { background: var(--ink); color: var(--bg); font-weight: 600; }
+.seg input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.seg label:has(input:focus-visible) { outline: 3px solid var(--ink); outline-offset: 2px; }
 .fix-items { list-style: none; margin: 6px 0 0; padding: 0; font-size: 14px; }
 .fix-items li { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .fix-items li:first-child { border-top: 0; }

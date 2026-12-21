@@ -8,7 +8,7 @@ export interface Placement {
   devOnly: boolean;
   alias: string | null;
   /** 이 위치를 읽은 lock 의 패키지 관리자 (없으면 npm) */
-  pm?: "npm" | "bun";
+  pm?: "npm" | "bun" | "yarn" | "yarn-berry" | "pnpm";
 }
 export interface Pkg {
   name: string;

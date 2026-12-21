@@ -250,9 +250,9 @@ describe("레포 하나 = 프로젝트 하나, 그 안의 lock 파일 여러 개
       ["a@1.0.0", "change_required", "client/yarn.lock,package-lock.json"],
       ["b@2.0.0", "none", "client/yarn.lock"],
     ]);
-    // npm lock 의 위치 정보는 파일별로 남는다 (고치는 명령어를 그 폴더 기준으로)
+    // 위치 정보는 파일별로, 그 파일의 패키지 관리자와 함께 남는다 (고치는 명령어를 그 폴더·도구 기준으로)
     const a = (await s.repo.getCheckResults(j.project.id)).find((x) => x.packageName === "a")!;
-    expect(Object.keys(a.result.viaBySource ?? {})).toEqual(["package-lock.json"]);
+    expect(Object.fromEntries(Object.entries(a.result.viaBySource ?? {}).map(([k, v]) => [k, v.pm]))).toEqual({ "client/yarn.lock": "yarn", "package-lock.json": undefined });
   });
 
   test("고른 파일을 하나도 읽지 못하면 프로젝트를 남기지 않는다", async () => {

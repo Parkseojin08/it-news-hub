@@ -20,7 +20,7 @@ export interface Placement {
   /** 별칭 설치("x": "npm:y@1")면 폴더 이름. 명령어를 만들지 않는다 */
   alias: string | null;
   /** 이 위치를 읽은 lock 의 패키지 관리자 (고치는 명령어 종류). 없으면 npm */
-  pm?: "npm" | "bun";
+  pm?: "npm" | "bun" | "yarn" | "yarn-berry" | "pnpm";
 }
 
 export interface PackageRef {

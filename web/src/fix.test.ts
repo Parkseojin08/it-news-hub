@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildFixPlan, cdLine, isBreaking, joinLines } from "./fix";
+import { buildFixPlan, cdLine, forShell, isBreaking, joinLines } from "./fix";
 import type { PackageResult, Placement } from "./types";
 
 const place = (p: Partial<Placement> = {}): Placement => ({ direct: [], parents: [], ranges: [], roots: [], devOnly: false, alias: null, ...p });
@@ -154,6 +154,52 @@ describe("고치는 명령어", () => {
     expect(plan.groups[0]!.lines).toEqual(['bun add "hono@^4.6.5"', 'bun add -d "vite@^6.4.6"', 'bun add "zod@^4.1.0" --cwd web']);
     expect(plan.groups[1]!.lines).toEqual(['npm pkg set "overrides[ms]=^2.1.3"', "bun install"]);
     expect(plan.waiting.map((w) => w.name)).toEqual(["qs"]);
+  });
+
+  test("pnpm: pnpm add (-D, --dir), 하위 의존성은 pnpm.overrides 의 이름@버전", () => {
+    const pn = (p: Partial<Placement>) => place({ ...p, pm: "pnpm" });
+    const plan = buildFixPlan(
+      [
+        r("express", "4.17.1", { recommended: "4.20.0", via: pn({ direct: [{ workspace: "", kind: "prod" }], roots: ["express"] }) }),
+        r("vitest", "1.0.0", { recommended: "1.6.1", via: pn({ direct: [{ workspace: "packages/web", kind: "dev" }], roots: ["vitest"] }) }),
+        r("ms", "2.0.0", { recommended: "2.0.1", via: pn({ parents: ["debug"], roots: ["other"] }) }),
+      ],
+      { kevOnly: false },
+    );
+    expect(joinLines(plan.groups)).toBe(
+      ['pnpm add "express@^4.20.0"', 'pnpm add -D "vitest@^1.6.1" --dir packages/web', 'npm pkg set "pnpm.overrides[ms@2.0.0]=^2.0.1"', "pnpm install"].join("\n"),
+    );
+  });
+
+  test("yarn v1: yarn upgrade (종류 유지), 하위는 resolutions 이름 단위 / berry: yarn up, 범위 안이면 yarn up -R", () => {
+    const y1 = (p: Partial<Placement>) => place({ ...p, pm: "yarn" });
+    const v1 = buildFixPlan(
+      [
+        r("express", "4.17.1", { recommended: "4.20.0", via: y1({ direct: [{ workspace: "", kind: "prod" }], roots: ["express"] }) }),
+        r("lodash", "4.17.15", { recommended: "4.18.0", via: y1({ direct: [{ workspace: "", kind: "dev" }], roots: ["lodash"] }) }),
+        r("ms", "2.0.0", { recommended: "2.0.1", fitsParents: true, via: y1({ parents: ["debug"], ranges: ["^2.0.0"], roots: ["other"] }) }),
+      ],
+      { kevOnly: false },
+    );
+    expect(joinLines(v1.groups)).toBe(['yarn upgrade "express@^4.20.0" "lodash@^4.18.0"', 'npm pkg set "resolutions[ms]=^2.0.1"', "yarn install"].join("\n"));
+    const yb = (p: Partial<Placement>) => place({ ...p, pm: "yarn-berry" });
+    const berry = buildFixPlan(
+      [
+        r("express", "4.17.1", { recommended: "4.20.0", via: yb({ direct: [{ workspace: "", kind: "prod" }, { workspace: "web", kind: "prod" }], roots: ["express"] }) }),
+        r("ms", "2.0.0", { recommended: "2.0.1", fitsParents: true, via: yb({ parents: ["debug"], ranges: ["^2.0.0"], roots: ["other"] }) }),
+        r("qs", "6.7.0", { recommended: "6.7.3", fitsParents: false, via: yb({ parents: ["x"], ranges: ["6.7.0"], roots: ["other"] }) }),
+      ],
+      { kevOnly: false },
+    );
+    expect(joinLines(berry.groups)).toBe(['yarn up "express@^4.20.0"', "yarn up -R ms", 'npm pkg set "resolutions[qs@npm:6.7.0]=^6.7.3"', "yarn install"].join("\n"));
+  });
+
+  test("터미널별 형태: PowerShell 은 npm.cmd, cmd 는 \\ 경로와 && 한 줄", () => {
+    const lines = ["cd apps/web", 'npm pkg set "overrides[qs@6.7.0]=^6.7.3"', "npm install", 'bun add "x@^1.0.1"'];
+    expect(forShell(lines, "unix")).toEqual(lines);
+    expect(forShell(lines, "powershell")).toEqual(["cd apps/web", 'npm.cmd pkg set "overrides[qs@6.7.0]=^6.7.3"', "npm.cmd install", 'bun add "x@^1.0.1"']);
+    expect(forShell(lines, "cmd")).toEqual(['cd apps\\web && npm pkg set "overrides[qs@6.7.0]=^6.7.3" && npm install && bun add "x@^1.0.1"']);
+    expect(forShell([], "cmd")).toEqual([]);
   });
 
   test("lock 파일 폴더로 이동하는 첫 줄", () => {

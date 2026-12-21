@@ -19,7 +19,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Call collect endpoint (Render 가 잠들어 있을 수 있어 시간 초과를 넉넉히, 실패 시 1회 재시도)
         env:
@@ -43,6 +43,18 @@ jobs:
             fi
             return 1
           }
+          # 잠든 Render 무료 서버는 깨어나는 몇 분 동안 바로 502 를 준다 (2026-12-20 기록: 요청 후 3분 30초 뒤 기동).
+          # 수집 전에 health 로 최대 약 5분 깨운다. 깨우지 못해도 아래 호출과 재시도는 그대로 한다
+          wake() {
+            for i in $(seq 1 15); do
+              c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${COLLECT_URL%/}/api/health") || c=000
+              if [ "${c}" = "200" ]; then echo "서버 응답 확인 (${i}번째)"; return 0; fi
+              echo "서버 깨우는 중 (HTTP ${c})"
+              sleep 10
+            done
+            return 1
+          }
+          wake || echo "서버가 아직 응답하지 않습니다. 수집 호출을 그대로 시도합니다"
           if ! call; then
             echo "첫 호출 실패, 30초 뒤 한 번 더 시도"
             sleep 30

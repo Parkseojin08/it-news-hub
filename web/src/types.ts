@@ -141,6 +141,10 @@ export interface ReportList {
     version: string;
     vulnIds: string[];
     recommended: string | null;
+    /** new: 변경 필요로 바뀜, advisory: 이미 변경 필요인데 새 취약점, kev: 실제 공격 중으로 바뀜 */
+    reason: "new" | "advisory" | "kev";
+    exploited: boolean;
+    malicious: boolean;
     state: "pending" | "sent" | "failed" | "off";
     attempts: number;
     createdAt: string;

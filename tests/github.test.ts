@@ -596,3 +596,58 @@ describe("웹훅", () => {
     expect(await s.repo.listLinkedProjects({ limit: 10 })).toEqual([]);
   });
 });
+
+describe("레포 동기화로 새로 생긴 문제를 알린다 (B-11)", () => {
+  const push = async (s: ReturnType<typeof setup>, files: string[]) => {
+    await s.app.fetch(signed("push", { ref: "refs/heads/main", installation: { id: 7 }, repository: { id: 100, default_branch: "main" }, commits: [{ modified: files }] }));
+    await Promise.all(s.tasks);
+  };
+  const setLock = (s: ReturnType<typeof setup>, deps: Record<string, string>, sha: string) => (s.gh.state.files["package-lock.json"] = { text: lockText(deps), sha });
+
+  async function clean() {
+    const s = setup();
+    setLock(s, { b: "2.0.0" }, "s0");
+    s.gh.state.files["client/yarn.lock"] = { text: yarnText({ b: "2.0.0" }), sha: "y0" };
+    const project = await linkAndCreate(s);
+    return { s, project };
+  }
+
+  test("처음 가져올 때는 알리지 않고, push 로 들어온 취약한 패키지는 한 번만 알린다", async () => {
+    const first = setup();
+    await linkAndCreate(first); // 처음부터 a@1.0.0 이 취약
+    expect(first.repo.reports).toEqual([]);
+
+    const { s } = await clean();
+    setLock(s, { a: "1.0.0", b: "2.0.0" }, "s1");
+    await push(s, ["package-lock.json"]);
+    await push(s, ["package-lock.json"]);
+    expect(s.repo.reports.map((r) => [r.packageName, r.payload.version, r.payload.reason, r.payload.vulnIds, r.payload.recommended])).toEqual([["a", "1.0.0", "new", ["GHSA-a"], "1.0.1"]]);
+  });
+
+  test("회원이 화면에서 다시 가져온 것은 알리지 않는다", async () => {
+    const { s, project } = await clean();
+    setLock(s, { a: "1.0.0", b: "2.0.0" }, "s1");
+    expect((await s.app.fetch(call("POST", `/api/projects/${project.id}/sync`))).status).toBe(200);
+    expect((await s.repo.getCheckResults(project.id)).find((r) => r.packageName === "a")!.status).toBe("change_required");
+    expect(s.repo.reports).toEqual([]);
+  });
+
+  test("고친 뒤 같은 lock 으로 되돌리면 다시 알린다", async () => {
+    const { s, project } = await clean();
+    const at = (n: number) => {
+      // 결과 시각이 같은 밀리초에 겹치지 않게
+      for (const [k, r] of s.repo.results) if (r.projectId === project.id) s.repo.results.set(k, { ...r, checkedAt: `2026-12-2${n}T00:00:00.000Z` });
+    };
+    at(1);
+    setLock(s, { a: "1.0.0", b: "2.0.0" }, "s1");
+    await push(s, ["package-lock.json"]);
+    at(2);
+    setLock(s, { a: "1.0.1", b: "2.0.0" }, "s2");
+    await push(s, ["package-lock.json"]);
+    expect(s.repo.reports).toHaveLength(1);
+    at(3);
+    setLock(s, { a: "1.0.0", b: "2.0.0" }, "s1");
+    await push(s, ["package-lock.json"]);
+    expect(s.repo.reports.map((r) => r.payload.reason)).toEqual(["new", "new"]);
+  });
+});

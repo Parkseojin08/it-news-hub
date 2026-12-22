@@ -1,4 +1,5 @@
 import type { ReportRecord } from "../db/repo";
+import type { FindingReason } from "../status";
 import type { MailMessage, ReportBatch, ReportPolicy } from "./interfaces";
 
 /**
@@ -29,34 +30,55 @@ export class ImmediateDigestPolicy implements ReportPolicy {
         const sorted = [...list].sort((a, b) =>
           a.payload.projectName !== b.payload.projectName
             ? a.payload.projectName < b.payload.projectName ? -1 : 1
-            : a.payload.packageName < b.payload.packageName ? -1 : a.payload.packageName > b.payload.packageName ? 1 : a.id - b.id,
+            : reasonOf(a) !== reasonOf(b)
+              ? ORDER.indexOf(reasonOf(a)) - ORDER.indexOf(reasonOf(b))
+              : a.payload.packageName < b.payload.packageName ? -1 : a.payload.packageName > b.payload.packageName ? 1 : a.id - b.id,
         );
         return { recordIds: sorted.map((r) => r.id), message: { to, subject: subjectFor(sorted), text: textFor(sorted, this.webBaseUrl) } };
       });
   }
 }
 
+const reasonOf = (r: ReportRecord): FindingReason => r.payload.reason ?? "new";
+/** 급한 것부터 */
+const ORDER: FindingReason[] = ["kev", "new", "advisory"];
+const HEADING: Record<FindingReason, string> = {
+  kev: "실제 공격이 확인됐습니다",
+  new: "새로 변경이 필요합니다",
+  advisory: "이미 변경이 필요한 패키지에 새 취약점이 나왔습니다",
+};
+
 /** 설정이 맞는지 확인하는 메일. 받는 사람은 알림을 켠 본인이다 */
 export function testMail(to: string, projectName: string, webBaseUrl: string | null): MailMessage {
-  const lines = ["메일 알림이 연결됐습니다.", "", `"${projectName}" 프로젝트에 해당하는 새 보안 권고가 나오면 이 주소로 알려드립니다.`, "내 프로젝트 화면의 메일 알림에서 끌 수 있습니다."];
+  const lines = ["메일 알림이 연결됐습니다.", "", `"${projectName}" 프로젝트에 변경이 필요한 패키지가 새로 생기거나, 새 취약점이 나오거나, 실제 공격이 확인되면 이 주소로 알려드립니다.`, "내 프로젝트 화면의 메일 알림에서 끌 수 있습니다."];
   if (webBaseUrl) lines.push("", webBaseUrl.replace(/\/+$/, ""));
   return { to, subject: "[IT News Hub] 메일 알림 테스트", text: lines.join("\n") };
 }
 
 function subjectFor(list: ReportRecord[]): string {
-  return `[IT News Hub] 변경이 필요한 패키지 ${list.length}개`;
+  // 한 패키지에 알릴 이유가 둘이어도 하나로 센다
+  const count = (l: ReportRecord[]) => new Set(l.map((r) => `${r.projectId}|${r.packageName}@${r.payload.version}`)).size;
+  const urgent = count(list.filter((r) => r.payload.exploited || r.payload.malicious));
+  return `[IT News Hub] ${urgent ? `긴급 ${urgent}개 포함, ` : ""}변경이 필요한 패키지 ${count(list)}개`;
 }
 
 function textFor(list: ReportRecord[], webBaseUrl: string | null): string {
-  const lines = ["새 보안 권고로 아래 패키지의 점검 결과가 \"변경 필요\"로 바뀌었습니다.", ""];
+  const lines = ["저장한 프로젝트에서 아래 패키지를 확인해 주세요."];
   let project = "";
+  let reason: FindingReason | null = null;
   for (const r of list) {
     const p = r.payload;
     if (p.projectName !== project) {
       project = p.projectName;
-      lines.push(`■ ${project}`);
+      reason = null;
+      lines.push("", `■ ${project}`);
     }
-    lines.push(`- ${p.packageName} ${p.version} → 권장 ${p.recommended ?? "수정 버전 없음"} (${p.vulnIds.join(", ")})`);
+    if (reasonOf(r) !== reason) {
+      reason = reasonOf(r);
+      lines.push(`[${HEADING[reason]}]`);
+    }
+    const tags = `${p.malicious ? " [악성 패키지]" : ""}${p.exploited && reason !== "kev" ? " [실제 공격 중]" : ""}`;
+    lines.push(`- ${p.packageName} ${p.version} → 권장 ${p.recommended ?? "수정 버전 없음"} (${p.vulnIds.join(", ")})${tags}`);
   }
   lines.push("");
   if (webBaseUrl) lines.push(`자세히 보기: ${webBaseUrl.replace(/\/+$/, "")}`);

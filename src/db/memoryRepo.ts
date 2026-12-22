@@ -257,6 +257,18 @@ export class MemoryRepo implements Repo {
     return out;
   }
 
+  async listNewlyExploited() {
+    return [...this.results.values()].filter(
+      (r) => r.status === "change_required" && r.result.vulns.some((v) => !v.activelyExploited && [v.id, ...v.aliases].some((id) => this.kev.has(id))),
+    );
+  }
+  async replaceResultIfSame(row: StoredCheckResult) {
+    this.writes.push("replaceResultIfSame");
+    const k = `${row.projectId}|${row.packageName}|${row.installedVersion}`;
+    if (this.results.get(k)?.checkedAt !== row.checkedAt) return false;
+    this.results.set(k, row);
+    return true;
+  }
   async createReport(r: Omit<ReportRecord, "id" | "state" | "attempts" | "lastError" | "createdAt" | "sentAt">) {
     this.writes.push("createReport");
     if (this.reports.some((x) => x.dedupKey === r.dedupKey)) return null;

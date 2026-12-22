@@ -17,6 +17,12 @@ const STATE: Record<ReportList["reports"][number]["state"], string> = {
   off: "알림 꺼짐 (안 보냄)",
 };
 
+const REASON: Record<ReportList["reports"][number]["reason"], string> = {
+  new: "새로 변경 필요",
+  advisory: "새 취약점",
+  kev: "실제 공격 확인",
+};
+
 export function Notify({ projectId, notifyEmail, onChanged }: Props) {
   const [list, setList] = useState<ReportList | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -72,10 +78,11 @@ export function Notify({ projectId, notifyEmail, onChanged }: Props) {
           <p className="mut">
             {on ? (
               <>
-                새 권고가 이 프로젝트에 해당하면 <b>{notifyEmail}</b>로 알려줍니다.
+                변경이 필요한 패키지가 새로 생기거나, 새 취약점이 나오거나, 실제 공격이 확인되면 <b>{notifyEmail}</b>로 알려줍니다. 직접 올리거나 다시 점검한 결과는 화면에만
+                나옵니다.
               </>
             ) : (
-              "꺼져 있습니다. 해당 권고가 나와도 기록만 남고 메일은 보내지 않습니다."
+              "꺼져 있습니다. 알릴 일이 생겨도 기록만 남고 메일은 보내지 않습니다."
             )}
           </p>
         </div>
@@ -102,7 +109,7 @@ export function Notify({ projectId, notifyEmail, onChanged }: Props) {
       <Alert text={error} onRetry={load} />
       <h4>보낸 기록</h4>
       {list === null && !error && <p className="mut">불러오는 중</p>}
-      {list?.reports.length === 0 && <p className="mut">아직 기록이 없습니다. 저장한 의존성에 해당하는 새 권고가 나오면 여기에 쌓입니다.</p>}
+      {list?.reports.length === 0 && <p className="mut">아직 기록이 없습니다. 알릴 일이 생기면 여기에 쌓입니다.</p>}
       {list && list.reports.length > 0 && (
         <ul className="reports">
           {list.reports.map((r) => (
@@ -113,7 +120,12 @@ export function Notify({ projectId, notifyEmail, onChanged }: Props) {
                   {r.packageName}@{r.version}
                 </code>
                 {r.recommended && <> → {r.recommended}</>}
-                <span className="mut"> · {r.vulnIds.join(", ")}</span>
+                <span className="mut">
+                  {" "}
+                  · {REASON[r.reason] ?? REASON.new}
+                  {r.malicious && " · 악성 패키지"}
+                  {r.exploited && r.reason !== "kev" && " · 실제 공격 중"} · {r.vulnIds.join(", ")}
+                </span>
               </span>
               <time className="mut">{fmt(r.sentAt ?? r.createdAt)}</time>
             </li>

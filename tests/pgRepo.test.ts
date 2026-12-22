@@ -10,6 +10,7 @@ import postgres from "postgres";
 import { MemoryRepo } from "../src/db/memoryRepo";
 import { PgRepo } from "../src/db/pgRepo";
 import type { Repo } from "../src/db/repo";
+import { flagNewlyExploited } from "../src/projects";
 import type { FeedItem } from "../src/types";
 
 const PORT = 40000 + Math.floor(Math.random() * 20000);
@@ -263,6 +264,38 @@ describe("PgRepo (실제 PostgreSQL)", () => {
     expect((await repo.getProject(live.id))!.repo!.files).toEqual(files.map((f) => ({ ...f, sha: null })));
     expect((await repo.getProject(paused.id))!.repo!.files).toEqual(files);
     for (const p of [live, paused]) await repo.deleteProject(p.id);
+  });
+
+  test("나중에 KEV 에 오른 취약점을 찾아 표시한다. 그 사이 바뀐 결과는 덮지 않는다", async () => {
+    const p = await repo.createProject({ userId: "77777777-7777-7777-7777-777777777777", name: "kev", notifyEmail: "a@example.com" });
+    const vuln = (id: string, aliases: string[], activelyExploited = false) => ({ id, aliases, activelyExploited, fixedVersions: [] });
+    const row = (packageName: string, vulns: unknown[], status = "change_required") => ({
+      projectId: p.id, packageName, installedVersion: "1.0.0", status: status as any, requiredVersion: null, checkedAt: "2026-12-22T00:00:00.123Z",
+      result: { name: packageName, version: "1.0.0", state: "vulnerable", vulns, recommended: "1.0.1" } as any,
+    });
+    await repo.saveProjectState(p.id, {
+      rows: [
+        row("by-alias", [vuln("GHSA-1", ["CVE-2099-1"]), vuln("GHSA-2", ["CVE-2099-9"])]),
+        row("by-id", [vuln("CVE-2099-1", [])]),
+        row("already", [vuln("GHSA-1", ["CVE-2099-1"], true)]),
+        row("not-kev", [vuln("GHSA-3", [])]),
+        row("resolved", [], "resolved"),
+      ],
+    });
+    const kev = (cveId: string) => ({ cveId, vendorProject: "v", product: "p", vulnerabilityName: "n", dateAdded: "2026-12-22" });
+    await repo.replaceKev([kev("CVE-2099-1"), kev("CVE-2099-2")] as any);
+    expect((await repo.listNewlyExploited()).filter((r) => r.projectId === p.id).map((r) => r.packageName)).toEqual(["by-alias", "by-id"]);
+
+    expect(await flagNewlyExploited(repo)).toEqual({ flagged: 2, reportsCreated: 2 });
+    expect(await flagNewlyExploited(repo)).toEqual({ flagged: 0, reportsCreated: 0 });
+    const a = (await repo.getCheckResults(p.id)).find((r) => r.packageName === "by-alias")!;
+    expect([a.result.activelyExploited, a.result.vulns.map((v) => v.activelyExploited)]).toEqual([true, [true, false]]);
+    expect((await repo.listReports(p.id, 10)).map((r) => [r.packageName, r.payload.reason, r.payload.vulnIds, r.payload.exploited])).toEqual([
+      ["by-id", "kev", ["CVE-2099-1"], true],
+      ["by-alias", "kev", ["GHSA-1"], true],
+    ]);
+    expect(await repo.replaceResultIfSame({ ...a, checkedAt: "2026-12-21T00:00:00.000Z" })).toBe(false);
+    await repo.deleteProject(p.id);
   });
 
   // 메모리 저장소도 같은 규칙이어야 앱 테스트가 운영과 같다

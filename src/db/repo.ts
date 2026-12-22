@@ -1,3 +1,4 @@
+import type { FindingReason } from "../status";
 import type { FeedItem, KevEntry, PackageRef, PackageResult, ResultStatus, AdvisoryRange } from "../types";
 
 export interface StoredFeedItem extends FeedItem {
@@ -100,10 +101,21 @@ export interface ReportRecord {
   id: number;
   projectId: string;
   packageName: string;
-  /** 같은 내용 중복 발송 방지 키 (프로젝트+패키지+버전+취약점 ID 목록) */
+  /** 같은 내용 중복 발송 방지 키 (projects.ts 의 reportDedupKey) */
   dedupKey: string;
   toEmail: string | null;
-  payload: { projectName: string; packageName: string; version: string; vulnIds: string[]; recommended: string | null };
+  payload: {
+    projectName: string;
+    packageName: string;
+    version: string;
+    vulnIds: string[];
+    recommended: string | null;
+    /** 알리는 이유 (status.ts 의 FindingReason). 예전 기록에는 없고, 그때는 모두 "new" 였다 */
+    reason?: FindingReason;
+    /** 알리는 취약점 가운데 실제 공격 중인 것이 있다 */
+    exploited?: boolean;
+    malicious?: boolean;
+  };
   state: ReportState;
   attempts: number;
   lastError: string | null;
@@ -187,6 +199,10 @@ export interface Repo {
 
   // 보고 기록
   /** dedupKey 가 이미 있으면 만들지 않고 null */
+  /** "변경 필요" 결과 가운데, 취약점의 CVE 가 KEV 사본에 있는데 아직 "실제 공격 중"으로 표시하지 않은 것 */
+  listNewlyExploited(): Promise<StoredCheckResult[]>;
+  /** 읽은 뒤 바뀌지 않았을 때만(checkedAt 이 같을 때만) 결과를 바꾼다. 바꿨으면 true */
+  replaceResultIfSame(row: StoredCheckResult): Promise<boolean>;
   createReport(r: Omit<ReportRecord, "id" | "state" | "attempts" | "lastError" | "createdAt" | "sentAt">): Promise<ReportRecord | null>;
   /** 아직 보내지 못했고 시도 횟수가 maxAttempts 미만인 기록 */
   listUnsentReports(maxAttempts: number): Promise<ReportRecord[]>;

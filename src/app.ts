@@ -283,7 +283,7 @@ export function createApp(deps: AppDeps) {
           }
         };
         if (!(await got())) {
-          return { startedAt: new Date().toISOString(), skipped: "다른 인스턴스가 수집 중입니다", sources: [], matching: { error: "skipped" }, reports: { error: "skipped" } };
+          return { startedAt: new Date().toISOString(), skipped: "다른 인스턴스가 수집 중입니다", sources: [], matching: { error: "skipped" }, exploited: { error: "skipped" }, reports: { error: "skipped" } };
         }
         try {
           return await runCollection({
@@ -437,6 +437,9 @@ export function createApp(deps: AppDeps) {
         version: x.payload.version,
         vulnIds: x.payload.vulnIds,
         recommended: x.payload.recommended,
+        reason: x.payload.reason ?? ("new" as const),
+        exploited: !!x.payload.exploited,
+        malicious: !!x.payload.malicious,
         // 알림을 끈 동안 생긴 기록과, 보내기 전에 알림을 끈 기록은 나가지 않는다
         state: x.state === "sent" || (x.toEmail && r.project!.notifyEmail) ? x.state : ("off" as const),
         attempts: x.attempts,
@@ -479,7 +482,7 @@ export function createApp(deps: AppDeps) {
       if (targets.length) {
         defer(
           (async () => {
-            for (const p of targets) await syncProjectRepo({ repo: deps.repo, github, fetch: deps.fetch }, p, { force: false });
+            for (const p of targets) await syncProjectRepo({ repo: deps.repo, github, fetch: deps.fetch }, p, { force: false, report: true });
           })(),
         );
       }

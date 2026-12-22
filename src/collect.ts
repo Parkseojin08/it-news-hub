@@ -3,7 +3,7 @@ import { runCollector, type CollectorContext, type SourceConfig } from "./collec
 import type { Repo, SourceStatus } from "./db/repo";
 import { HttpError, type FetchLike } from "./http";
 import type { GitHubApp } from "./github";
-import { matchPendingAdvisories } from "./projects";
+import { flagNewlyExploited, matchPendingAdvisories } from "./projects";
 import { syncLinkedRepos } from "./repoSync";
 import type { MailAdapter, ReportPolicy } from "./report/interfaces";
 import { sendPendingReports, type SendSummary } from "./report/reporter";
@@ -39,6 +39,7 @@ export interface CollectSummary {
   sources: SourceRunResult[];
   matching: { matched: number; reportsCreated: number; recomputed: number; pending: number; givenUp: number } | { error: string };
   reports: SendSummary | { error: string };
+  exploited: { flagged: number; reportsCreated: number } | { error: string };
   repos?: { checked: number; updated: number; failed: number } | { error: string };
 }
 
@@ -114,6 +115,14 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
     }
   }
 
+  // 새 KEV 사본을 저장된 결과에 먼저 맞춘다. 아래 점검들은 이 결과와 비교해 새로 생긴 것만 알린다
+  let exploited: CollectSummary["exploited"];
+  try {
+    exploited = await flagNewlyExploited(deps.repo);
+  } catch (e) {
+    exploited = { error: (e as Error).message };
+  }
+
   let matching: CollectSummary["matching"];
   try {
     matching = await matchPendingAdvisories(deps.repo, { fetch: deps.fetch }, now.toISOString());
@@ -138,5 +147,5 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
     reports = { error: (e as Error).message };
   }
 
-  return { startedAt: now.toISOString(), sources: results, matching, reports, ...(repos ? { repos } : {}) };
+  return { startedAt: now.toISOString(), sources: results, matching, exploited, reports, ...(repos ? { repos } : {}) };
 }

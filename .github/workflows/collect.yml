@@ -39,7 +39,7 @@ jobs:
               "${COLLECT_URL%/}/api/collect") || code=000
             echo "HTTP ${code}"
             if [ "${code}" = "200" ]; then
-              node -e 'const j=require("/tmp/collect.json");if(j.skipped)console.log("건너뜀:",j.skipped);for(const s of j.sources||[])console.log(s.sourceId,s.status,s.inserted??"");const m=j.matching||{};console.log("대조:",["matched","reportsCreated","pending","givenUp"].map(k=>k+"="+(m[k]??"-")).join(" "));process.exit(j.skipped?2:0)'
+              node -e 'const j=require("/tmp/collect.json");if(j.skipped)console.log("건너뜀:",j.skipped);for(const s of j.sources||[])console.log(s.sourceId,s.status,s.inserted??"");const m=j.matching||{};console.log("대조:",["matched","reportsCreated","pending","givenUp"].map(k=>k+"="+(m[k]??"-")).join(" "));const x=j.exploited||{};console.log("KEV 대조:",x.error??["flagged","reportsCreated"].map(k=>k+"="+(x[k]??"-")).join(" "));process.exit(j.skipped?2:0)'
               return $?
             fi
             return 1

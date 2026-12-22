@@ -145,6 +145,7 @@ export const CollectResponseSchema = z
     sources: z.array(z.object({ sourceId: z.string(), status: z.enum(["ok", "failed", "skipped_not_due", "skipped_no_token"]), inserted: z.number().optional(), error: z.string().optional() })),
     matching: z.any(),
     reports: z.any(),
+    exploited: z.any().openapi({ description: "저장된 결과 중 새로 KEV 에 오른 것 {flagged, reportsCreated}" }),
     repos: z.any().optional().openapi({ description: "연결된 레포 동기화 요약 {checked, updated, failed}" }),
   })
   .openapi("CollectResponse");
@@ -282,6 +283,9 @@ export const ReportListResponseSchema = z
         version: z.string(),
         vulnIds: z.array(z.string()),
         recommended: z.string().nullable(),
+        reason: z.enum(["new", "advisory", "kev"]).openapi({ description: "new: 변경 필요로 바뀜, advisory: 이미 변경 필요인데 새 취약점, kev: 알던 취약점이 실제 공격 중으로 바뀜" }),
+        exploited: z.boolean().openapi({ description: "알린 취약점 가운데 실제 공격 중인 것이 있다" }),
+        malicious: z.boolean(),
         state: z.enum(["pending", "sent", "failed", "off"]).openapi({ description: "off: 알림을 끈 동안 생겼거나 보내기 전에 알림을 꺼서 나가지 않는 기록" }),
         attempts: z.number(),
         createdAt: z.string(),

@@ -103,6 +103,13 @@ export interface NodeNeed {
   min: string;
 }
 
+/** 이미 알고 있는 취약점의 번호와 별칭 */
+export interface KnownVulns {
+  ids: string[];
+  /** 그중 "실제 공격 중"으로 알던 것 */
+  kev: string[];
+}
+
 export interface PackageResult {
   name: string;
   version: string;
@@ -134,6 +141,8 @@ export interface PackageResult {
   viaBySource?: Record<string, Placement>;
   /** lock 파일별 fitsParents */
   fitsBySource?: Record<string, boolean | null>;
+  /** 확인 실패일 때만: 마지막으로 성공한 점검이 알던 취약점. 다음 점검에서 새로 나온 것만 알리려고 이어 둔다 */
+  known?: KnownVulns;
   /** 취약점이 있고 고친 버전이 더 높은 Node 를 요구할 때만 있다 */
   nodeNeed?: NodeNeed;
 }

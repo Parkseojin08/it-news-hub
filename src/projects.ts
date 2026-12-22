@@ -1,27 +1,63 @@
 import { createHash } from "node:crypto";
 import semver from "semver";
-import type { Project, Repo } from "./db/repo";
+import type { Project, Repo, StoredCheckResult } from "./db/repo";
 import { scanPackages, type ScanDeps } from "./scan";
-import { applyResults, type Transition } from "./status";
+import { applyResults, type Finding } from "./status";
 import type { PackageRef } from "./types";
 
-export function reportDedupKey(projectId: string, t: Transition): string {
-  const ids = t.result.vulns.map((v) => v.id).sort().join(",");
-  return createHash("sha256").update(`${projectId}|${t.packageName}|${t.version}|${ids}`).digest("hex");
+/**
+ * 같은 알림을 한 번만 만드는 키. since(비교한 직전 결과의 시각)를 넣어,
+ * 같은 결과를 두 번 계산해도 하나만 남고, 고쳤다가 나중에 되돌린 것은 다시 알린다
+ */
+export function reportDedupKey(projectId: string, f: Finding, since: string): string {
+  return createHash("sha256").update([projectId, f.reason, f.packageName, f.version, f.vulnIds.join(","), since].join("|")).digest("hex");
 }
 
-/** 회원이 lock 파일을 처음 올리거나 다시 올렸을 때 */
+/** 알릴 일을 보고 기록으로 남긴다. 메일은 수집할 때 보낸다 (report/reporter.ts). 새로 만든 수를 돌려준다 */
+async function reportFindings(repo: Repo, project: Project, prev: StoredCheckResult[], findings: Finding[]): Promise<number> {
+  const since = prev.reduce((max, r) => (r.checkedAt > max ? r.checkedAt : max), "");
+  let created = 0;
+  for (const f of findings) {
+    const about = f.result.vulns.filter((v) => f.vulnIds.includes(v.id));
+    const rec = await repo.createReport({
+      projectId: project.id,
+      packageName: f.packageName,
+      dedupKey: reportDedupKey(project.id, f, since),
+      toEmail: project.notifyEmail,
+      payload: {
+        projectName: project.name,
+        packageName: f.packageName,
+        version: f.version,
+        vulnIds: f.vulnIds,
+        recommended: f.result.recommended,
+        reason: f.reason,
+        ...(about.some((v) => v.activelyExploited) ? { exploited: true } : {}),
+        ...(about.some((v) => v.malicious) ? { malicious: true } : {}),
+      },
+    });
+    if (rec) created++;
+  }
+  return created;
+}
+
+/**
+ * 회원이 lock 파일을 처음 올리거나 다시 올렸을 때, 레포를 동기화했을 때.
+ * report: 회원이 화면을 보고 있지 않은 동기화(push, 예약 수집)면 새로 생긴 문제를 메일로 알린다. 직접 올리거나 다시 점검하면 화면에 바로 나오므로 알리지 않는다
+ */
 export async function saveProjectLock(
   repo: Repo,
   project: Project,
   pkgs: PackageRef[],
   scan: Omit<ScanDeps, "kevLookup">,
-  opts: { reupload: boolean },
+  opts: { reupload: boolean; report?: boolean },
   now = new Date().toISOString(),
 ) {
   const prev = await repo.getCheckResults(project.id);
   const results = await scanPackages(pkgs, { ...scan, kevLookup: (c) => repo.kevLookup(c) });
-  const { rows } = applyResults(project.id, prev, results, { reupload: opts.reupload, now });
+  const { rows, findings } = applyResults(project.id, prev, results, { reupload: opts.reupload, now });
+  // 비교할 직전 결과가 없으면(첫 점검) 전부 새것이라 알리지 않는다.
+  // 저장보다 먼저 기록한다. 저장이 실패하면 다음에 같은 키로 다시 계산돼 중복되지 않고, 반대로 하면 알림을 잃는다
+  if (opts.report && prev.length > 0) await reportFindings(repo, project, prev, findings);
   // 의존성 교체·결과 저장·지난 결과 삭제를 한 트랜잭션으로 (외부 조회인 점검은 트랜잭션 밖에서 먼저 한다)
   await repo.saveProjectState(project.id, { deps: pkgs, rows, keepKeys: pkgs.map((p) => `${p.name}@${p.version}`) });
   return { results, statuses: rows.map((r) => ({ name: r.packageName, version: r.installedVersion, status: r.status })) };
@@ -40,7 +76,7 @@ export const MAX_MATCH_ATTEMPTS = 48;
  * 수집할 때마다 "대조 대기" 권고를 회원 프로젝트와 대조한다 (명세 6, 7, 리뷰 H-5).
  * - 권고의 영향 범위에 프로젝트의 패키지·버전이 들면 "내 프로젝트 해당"으로 표시한다.
  * - 해당하는 name@version 을 모든 프로젝트에서 모아 한 번만 다시 점검하고(같은 패키지를 반복 조회하지 않음),
- *   프로젝트별로 상태를 다시 계산한다. "변경 필요"로 바뀌면 보고 기록을 만든다.
+ *   프로젝트별로 상태를 다시 계산한다. "변경 필요"로 바뀌거나 이미 "변경 필요"인 패키지에 새 취약점이 나오면 보고 기록을 만든다.
  * - 재점검이 실패했거나 OSV 결과에 그 권고가 아직 없으면 대기에 남겨 다음 수집 때 다시 시도한다.
  *   권고가 어느 프로젝트에도 해당하지 않으면 바로 끝낸다.
  */
@@ -90,25 +126,10 @@ export async function matchPendingAdvisories(
     const mine = [...keys].map((k) => byKey.get(k)).filter((r): r is NonNullable<typeof r> => !!r);
     const prev = await repo.getCheckResults(projectId);
     const currentKeys = new Set((await repo.getDependencies(projectId)).map((d) => `${d.name}@${d.version}`));
-    const { rows, transitions } = applyResults(projectId, prev, mine, { reupload: false, now, currentKeys });
+    const { rows, findings } = applyResults(projectId, prev, mine, { reupload: false, now, currentKeys });
+    out.reportsCreated += await reportFindings(repo, project, prev, findings);
     await repo.saveProjectState(projectId, { rows });
     out.recomputed += rows.length;
-    for (const t of transitions.filter((t) => t.to === "change_required")) {
-      const rec = await repo.createReport({
-        projectId,
-        packageName: t.packageName,
-        dedupKey: reportDedupKey(projectId, t),
-        toEmail: project.notifyEmail,
-        payload: {
-          projectName: project.name,
-          packageName: t.packageName,
-          version: t.version,
-          vulnIds: t.result.vulns.map((v) => v.id).sort(),
-          recommended: t.result.recommended,
-        },
-      });
-      if (rec) out.reportsCreated++;
-    }
   }
 
   // 대조가 확인된 권고는 대기에서 뺀다
@@ -124,6 +145,38 @@ export async function matchPendingAdvisories(
     await repo.finishAdvisoryMatch(a.id, confirmed || giveUp);
     if (giveUp) out.givenUp++;
     else if (!confirmed) out.pending++;
+  }
+  return out;
+}
+
+/**
+ * 나중에 KEV(실제 공격 중) 목록에 오른 취약점을 저장된 결과에 표시하고 알린다.
+ * 점검할 때 본 KEV 사본은 그때 것이라, 사본을 새로 받을 때마다 저장된 결과와 다시 맞춘다 (외부 조회 없음).
+ */
+export async function flagNewlyExploited(repo: Repo): Promise<{ flagged: number; reportsCreated: number }> {
+  const out = { flagged: 0, reportsCreated: 0 };
+  const rows = await repo.listNewlyExploited();
+  if (rows.length === 0) return out;
+  const kev = await repo.kevLookup([...new Set(rows.flatMap((r) => r.result.vulns.flatMap((v) => [v.id, ...v.aliases])))].filter((id) => id.startsWith("CVE-")));
+  for (const row of rows) {
+    const project = await repo.getProject(row.projectId);
+    if (!project) continue;
+    const hit = row.result.vulns.filter((v) => !v.activelyExploited && [v.id, ...v.aliases].some((id) => kev.has(id)));
+    const known = row.result.known;
+    const ids = hit.flatMap((v) => [v.id, ...v.aliases]);
+    const result = {
+      ...row.result,
+      activelyExploited: true,
+      vulns: row.result.vulns.map((v) => (hit.includes(v) ? { ...v, activelyExploited: true } : v)),
+      // 확인 실패로 남은 결과면, 다음 점검에서 같은 것을 또 알리지 않게 아는 것에 더한다
+      ...(known ? { known: { ids: [...known.ids, ...ids], kev: [...known.kev, ...ids] } } : {}),
+    };
+    const fresh = hit.filter((v) => ![v.id, ...v.aliases].some((id) => known?.kev.includes(id)));
+    if (fresh.length) {
+      const vulnIds = fresh.map((v) => v.id).sort();
+      out.reportsCreated += await reportFindings(repo, project, [row], [{ packageName: row.packageName, version: row.installedVersion, reason: "kev", vulnIds, result }]);
+    }
+    if (await repo.replaceResultIfSame({ ...row, result })) out.flagged++;
   }
   return out;
 }

@@ -300,7 +300,10 @@ export class PgRepo implements Repo {
 
   async getCheckResults(projectId: string): Promise<StoredCheckResult[]> {
     const rows = await this.sql`select * from check_results where project_id = ${projectId}`;
-    return rows.map((r: any) => ({
+    return rows.map((r) => this.mapResult(r));
+  }
+  private mapResult(r: any): StoredCheckResult {
+    return {
       projectId: r.project_id,
       packageName: r.package_name,
       installedVersion: r.installed_version,
@@ -308,7 +311,24 @@ export class PgRepo implements Repo {
       requiredVersion: r.required_version,
       result: r.result,
       checkedAt: iso(r.checked_at)!,
-    }));
+    };
+  }
+  async listNewlyExploited() {
+    const rows = await this.sql`
+      select c.* from check_results c where c.status = 'change_required' and exists (
+        select 1 from jsonb_array_elements(c.result->'vulns') v
+        cross join lateral (select v->>'id' as cve union all select jsonb_array_elements_text(v->'aliases')) a
+        join kev_entries k on k.cve_id = a.cve
+        where not coalesce((v->>'activelyExploited')::boolean, false)
+      ) order by c.project_id, c.package_name, c.installed_version`;
+    return rows.map((r) => this.mapResult(r));
+  }
+  async replaceResultIfSame(row: StoredCheckResult) {
+    const rows = await this.sql`
+      update check_results set result = ${this.sql.json(row.result as any)}
+      where project_id = ${row.projectId} and package_name = ${row.packageName} and installed_version = ${row.installedVersion}
+        and checked_at = ${row.checkedAt} returning project_id`;
+    return rows.length > 0;
   }
   async saveProjectState(projectId: string, state: { deps?: PackageRef[]; rows: StoredCheckResult[]; keepKeys?: string[] }) {
     await this.sql.begin(async (tx) => {

@@ -50,9 +50,10 @@ const manifestPath = (lockPath: string) => `${lockPath.slice(0, lockPath.lastInd
  * 트리 조회 한 번으로 모든 파일의 blob sha 를 비교한다. 하나도 바뀌지 않았으면 내용을 받지 않는다 (force 면 다시 점검).
  * 레포가 커서 목록이 잘렸으면 목록에 없는 lock 파일과 package.json 은 경로로 직접 조회한다.
  * 하나라도 바뀌면 묶인 파일을 모두 다시 읽어 합친 뒤 점검한다 (내용은 저장하지 않으므로).
+ * report 면(push, 예약 수집) 새로 생긴 문제를 보고 기록으로 남긴다. 회원이 화면에서 부른 동기화는 남기지 않는다.
  * 파일별 상태(형식·sha·패키지 수·오류)와 전체 오류를 프로젝트에 기록한다. 오류는 화면에 보일 문장만 남긴다.
  */
-export async function syncProjectRepo(deps: RepoSyncDeps, project: Project, opts: { force: boolean; now?: () => string }): Promise<SyncOutcome> {
+export async function syncProjectRepo(deps: RepoSyncDeps, project: Project, opts: { force: boolean; report?: boolean; now?: () => string }): Promise<SyncOutcome> {
   const now = opts.now ?? (() => new Date().toISOString());
   const link = project.repo;
   if (!link) return { kind: "error", error: "연결된 레포가 없습니다" };
@@ -156,7 +157,7 @@ export async function syncProjectRepo(deps: RepoSyncDeps, project: Project, opts
       await deps.repo.recordRepoSync(project.id, { at: now(), error, ...moved, files: states.map((s) => withManifest({ ...s, sha: null })) });
       return { kind: "error", error };
     }
-    const out = await saveProjectLock(deps.repo, project, merged, { fetch: deps.fetch }, { reupload: true });
+    const out = await saveProjectLock(deps.repo, project, merged, { fetch: deps.fetch }, { reupload: true, report: opts.report });
     const failed = states.filter((s) => s.error).length;
     await deps.repo.recordRepoSync(project.id, {
       at: now(),
@@ -180,7 +181,7 @@ export async function syncLinkedRepos(deps: RepoSyncDeps, limit = 30): Promise<{
   const projects = await deps.repo.listLinkedProjects({ limit });
   const sum = { checked: 0, updated: 0, failed: 0 };
   for (const p of projects) {
-    const r = await syncProjectRepo(deps, p, { force: false });
+    const r = await syncProjectRepo(deps, p, { force: false, report: true });
     sum.checked++;
     if (r.kind === "updated") sum.updated++;
     if (r.kind === "error") sum.failed++;

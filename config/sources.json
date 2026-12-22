@@ -1,5 +1,5 @@
 {
-  "$comment": "출처별 수집 설정. intervalMinutes 는 명세의 주기 범위 안에서 고른 값이다 (1~6시간 출처는 180분). urlEnv 가 있으면 그 환경 변수를 기준 주소로 쓴다.",
+  "$comment": "출처별 수집 설정. intervalMinutes 는 명세의 주기 범위 안에서 고른 값이다 (1~6시간 출처는 180분). urlEnv 가 있으면 그 환경 변수를 기준 주소로 쓴다. versionTitlePrefix 는 제목이 버전 번호뿐일 때 앞에 붙이는 이름이다.",
   "toleranceMinutes": 5,
   "hackerNewsTopN": 30,
   "sources": [
@@ -10,7 +10,7 @@
     { "id": "kisa_knvd", "name": "KISA KNVD", "type": "advisory", "official": true, "kind": "feed", "url": "https://knvd.krcert.or.kr/rss/security/notice", "intervalMinutes": 180 },
     { "id": "openai_news", "name": "OpenAI News", "type": "news", "official": true, "kind": "feed", "url": "https://openai.com/news/rss.xml", "intervalMinutes": 180 },
     { "id": "openai_release_notes", "name": "OpenAI Release Notes", "type": "news", "official": true, "kind": "feed", "url": "https://openai.com/products/release-notes/rss.xml", "intervalMinutes": 180 },
-    { "id": "claude_code_changelog", "name": "Claude Code Changelog", "type": "news", "official": true, "kind": "feed", "url": "https://code.claude.com/docs/en/changelog/rss.xml", "intervalMinutes": 180 },
+    { "id": "claude_code_changelog", "name": "Claude Code Changelog", "type": "news", "official": true, "kind": "feed", "url": "https://code.claude.com/docs/en/changelog/rss.xml", "intervalMinutes": 180, "versionTitlePrefix": "Claude Code" },
     { "id": "anthropic_news", "name": "Anthropic News", "type": "news", "official": false, "kind": "feed", "urlEnv": "RSSHUB_BASE_URL", "path": "/anthropic/news", "intervalMinutes": 360 },
     { "id": "anthropic_research", "name": "Anthropic Research", "type": "news", "official": false, "kind": "feed", "urlEnv": "RSSHUB_BASE_URL", "path": "/anthropic/research", "intervalMinutes": 360 },
     { "id": "anthropic_engineering", "name": "Anthropic Engineering", "type": "news", "official": false, "kind": "feed", "urlEnv": "RSSHUB_BASE_URL", "path": "/anthropic/engineering", "intervalMinutes": 360 }

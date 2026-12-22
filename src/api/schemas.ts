@@ -102,7 +102,7 @@ export const FeedItemSchema = z
   .object({
     id: z.number(),
     type: z.enum(["advisory", "news"]),
-    title: z.string().openapi({ description: "출처의 원문 제목" }),
+    title: z.string().openapi({ description: "출처의 원문 제목. 버전 번호뿐인 제목에는 이름을 붙인다 (Claude Code 2.1.354)" }),
     titleKo: z.string().nullable().openapi({ description: "보안 권고의 한글 제목 (제품·패키지 이름과 취약점 종류로 규칙에 따라 만든다). 만들 수 없으면 null" }),
     link: z.string(),
     source: z.string(),

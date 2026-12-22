@@ -41,6 +41,16 @@ describe("피드 필터 바와 페이지 (유형·영역)", () => {
     expect(seen.slice(0, 7).every((l) => l.startsWith("https://n/"))).toBe(true); // 같은 시각이면 보안 권고 먼저
   });
 
+  test("버전 번호뿐인 Claude Code 제목에 이름을 붙인다. 다른 출처와 이미 이름이 있는 제목은 그대로", async () => {
+    const repo = new MemoryRepo();
+    const n = (title: string, source: string, i: number): FeedItem => ({ title, link: `https://v/${i}`, source, publishedAt: `2026-12-1${i}T00:00:00Z`, type: "news" });
+    await repo.insertFeedItems([n("2.1.354", "claude_code_changelog", 3), n("Claude Code 2.2.0", "claude_code_changelog", 2), n("2.1.354", "hacker_news", 1)]);
+    const { items } = (await get(app(repo), "/api/feed")).body;
+    expect(items.map((i: any) => i.title)).toEqual(["Claude Code 2.1.354", "Claude Code 2.2.0", "2.1.354"]);
+    expect(items[0].areas).toEqual(items[1].areas); // 이름이 붙으면 분류도 같아진다
+    expect(items[2].areas).toEqual(["other"]);
+  });
+
   test("영역 필터: 여러 영역 중 하나라도 맞으면, 기타 포함", async () => {
     const repo = new MemoryRepo();
     await repo.insertFeedItems([

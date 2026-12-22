@@ -6,6 +6,7 @@ import sourcesConfig from "../config/sources.json";
 import { safeEqual, type Authenticator, type AuthUser } from "./auth";
 import { Classifier } from "./classify";
 import { runCollection } from "./collect";
+import type { SourceConfig } from "./collectors";
 import { sortAtOf, typeRank, type FeedCursor, type Repo, type StoredFeedItem } from "./db/repo";
 import type { FetchLike } from "./http";
 import { GitHubApp, GitHubError, githubAppConfigFromEnv, githubErrorMessage, isLockPath, verifyWebhookSignature } from "./github";
@@ -41,6 +42,14 @@ export interface AppDeps {
   github?: GitHubApp | null;
   /** 응답 뒤에 이어서 할 일 (웹훅 처리). 테스트에서 기다릴 수 있게 바꿔 끼운다 */
   defer?: (task: Promise<unknown>) => void;
+}
+
+const VERSION_PREFIX = new Map((sourcesConfig.sources as SourceConfig[]).flatMap((s) => (s.versionTitlePrefix ? [[s.id, s.versionTitlePrefix] as const] : [])));
+
+/** 버전 번호뿐인 제목("2.1.354")은 무엇의 버전인지 알 수 없어 이름을 붙인다. 저장된 원문은 바꾸지 않는다 */
+function feedTitle(it: { source: string; title: string }): string {
+  const prefix = VERSION_PREFIX.get(it.source);
+  return prefix && /^v?\d+(\.\d+)+/.test(it.title) ? `${prefix} ${it.title}` : it.title;
 }
 
 type Vars = { Variables: { user: AuthUser | null } };
@@ -185,7 +194,7 @@ export function createApp(deps: AppDeps) {
     for (let round = 0; round < 10; round++) {
       const batch = await deps.repo.listFeedItems({ type: type as any, limit: BATCH, cursor });
       for (const it of batch) {
-        const areas = classifier.classify({ title: it.title, packages: it.advisory?.packages });
+        const areas = classifier.classify({ title: feedTitle(it), packages: it.advisory?.packages });
         cursor = { at: sortAtOf(it), rank: typeRank(it.type), id: it.id };
         if (!areaFilter.length || areas.some((a) => areaFilter.includes(a))) picked.push({ it, areas });
         if (picked.length === limit) break;
@@ -212,7 +221,7 @@ export function createApp(deps: AppDeps) {
       items: picked.map(({ it, areas }) => ({
         id: it.id,
         type: it.type,
-        title: it.title,
+        title: feedTitle(it),
         titleKo: advisoryTitleKo(it),
         link: it.link,
         source: it.source,

@@ -12,6 +12,8 @@ export interface SourceConfig {
   urlEnv?: string;
   path?: string;
   intervalMinutes: number;
+  /** 제목이 버전 번호뿐일 때("2.1.354") 앞에 붙이는 이름 */
+  versionTitlePrefix?: string;
 }
 
 export interface CollectorContext {

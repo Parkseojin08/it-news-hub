@@ -70,6 +70,10 @@ export const PackageResultSchema = z
     sources: z.array(z.string()).optional().openapi({ description: "이 버전이 들어 있는 lock 파일 경로들 (레포 프로젝트)" }),
     viaBySource: z.record(z.string(), PlacementSchema).optional().openapi({ description: "lock 파일별 위치" }),
     fitsBySource: z.record(z.string(), z.boolean().nullable()).optional(),
+    nodeNeed: z
+      .object({ version: z.string(), requires: z.string(), min: z.string() })
+      .optional()
+      .openapi({ description: "고친 버전이 지금 버전보다 높은 Node 를 요구할 때 (engines.node)" }),
   })
   .openapi("PackageResult");
 

@@ -85,6 +85,16 @@ export type CheckState =
   | "failed" // OSV 또는 npm 조회 실패. "문제 없음"으로 보지 않는다
   | "skipped"; // 레지스트리 정확 버전이 아님 (git, file, link 등)
 
+/** 고치는 명령어로 설치될 버전이 지금 버전보다 높은 Node 를 요구할 때 */
+export interface NodeNeed {
+  /** 설치될 버전 */
+  version: string;
+  /** 그 버전의 engines.node 원문 */
+  requires: string;
+  /** 허용하는 가장 낮은 Node 버전 */
+  min: string;
+}
+
 export interface PackageResult {
   name: string;
   version: string;
@@ -114,6 +124,8 @@ export interface PackageResult {
   viaBySource?: Record<string, Placement>;
   /** lock 파일별 fitsParents */
   fitsBySource?: Record<string, boolean | null>;
+  /** 취약점이 있고 고친 버전이 더 높은 Node 를 요구할 때만 있다 */
+  nodeNeed?: NodeNeed;
 }
 
 export type ResultStatus = "none" | "change_required" | "resolved";

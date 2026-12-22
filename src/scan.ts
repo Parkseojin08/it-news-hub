@@ -1,5 +1,6 @@
 import { cvss3BaseScore, labelScore } from "./cvss";
 import type { FetchLike } from "./http";
+import { nodeNeed } from "./nodeEngine";
 import { fetchNpmInfos, type NpmConfig, defaultNpmConfig } from "./npmRegistry";
 import {
   defaultOsvConfig,
@@ -165,6 +166,8 @@ export async function scanPackages(pkgs: PackageRef[], deps: ScanDeps): Promise<
         r.recommendedKind = rec.recommendedKind;
         r.majorChange = rec.majorChange;
         r.noFixVulnIds = rec.noFixVulnIds;
+        const need = r.vulns.length > 0 && r.recommended ? nodeNeed(p.version, r.recommended, info) : null;
+        if (need) r.nodeNeed = need;
         r.fitsParents = r.via ? fitsRanges(r.recommended, r.via.ranges) : null;
         if (r.viaBySource) r.fitsBySource = fitsBySource(r.recommended, r.viaBySource);
       }

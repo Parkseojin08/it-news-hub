@@ -214,3 +214,38 @@ describe("고치는 명령어", () => {
     expect(buildFixPlan([r("a", "1.0.0", { vulns: [], recommended: "1.0.1", via: root() })], { kevOnly: false }).fixable).toBe(0);
   });
 });
+
+describe("더 높은 Node 가 필요한 업데이트", () => {
+  const need = (requires: string, min: string) => ({ version: "9.9.9", requires, min });
+  test("같은 메이저라도 '바로 실행'에서 빼고, 가장 높은 요구를 모아 보여 준다", () => {
+    const plan = buildFixPlan(
+      [
+        r("a", "1.0.0", { recommended: "1.1.0", via: root(), nodeNeed: need(">=9.5", "9.5.0") }),
+        r("b", "1.0.0", { recommended: "1.1.0", via: root(), nodeNeed: need(">=20", "20.0.0") }),
+        r("c", "1.0.0", { recommended: "1.1.0", via: root() }),
+      ],
+      { kevOnly: false },
+    );
+    expect(plan.groups.map((g) => [g.id, g.risk, g.lines])).toEqual([
+      ["direct", "safe", ['npm install "c@^1.1.0"']],
+      ["major", "check", ['npm install "a@^1.1.0" "b@^1.1.0"']],
+    ]);
+    expect(plan.groups[0]!.node).toBeNull();
+    expect(plan.groups[1]!.node).toEqual({ names: ["a", "b"], min: "20.0.0" });
+    expect(plan.groups[1]!.items[1]!.note).toContain("Node >=20 필요");
+  });
+
+  test("하위 의존성은 묶음을 바꾸지 않고 안내만 붙인다", () => {
+    const plan = buildFixPlan(
+      [
+        r("ms", "2.0.0", { recommended: "2.0.1", fitsParents: true, via: place({ parents: ["debug"], ranges: ["^2.0.0"] }), nodeNeed: need(">=18", "18.0.0") }),
+        r("qs", "6.7.0", { recommended: "6.7.3", fitsParents: false, via: place({ parents: ["x"], ranges: ["6.7.0"] }), nodeNeed: need(">=22", "22.0.0") }),
+      ],
+      { kevOnly: false },
+    );
+    expect(plan.groups.map((g) => [g.id, g.node])).toEqual([
+      ["update", { names: ["ms"], min: "18.0.0" }],
+      ["override", { names: ["qs"], min: "22.0.0" }],
+    ]);
+  });
+});

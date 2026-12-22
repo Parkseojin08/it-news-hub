@@ -51,6 +51,8 @@ export interface PackageResult {
   /** lock 파일별 위치·범위 판단 (고치는 명령어를 그 파일 폴더 기준으로) */
   viaBySource?: Record<string, Placement>;
   fitsBySource?: Record<string, boolean | null>;
+  /** 고친 버전이 지금 버전보다 높은 Node 를 요구할 때 */
+  nodeNeed?: { version: string; requires: string; min: string };
 }
 export interface FeedItem {
   id: number;

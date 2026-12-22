@@ -510,6 +510,8 @@ export function createApp(deps: AppDeps) {
     }
   });
 
+  /** 지금 가져오는 중인 "회원|레포" */
+  const importing = new Set<string>();
   app.openapi(R.createFromRepoRoute, async (c) => {
     if (!github) return noGithub(c);
     const user = requireUser(c)!;
@@ -527,16 +529,29 @@ export function createApp(deps: AppDeps) {
       const status = e instanceof GitHubError ? e.status : (e as { status?: number }).status;
       return send(c, { error: githubErrorMessage(e) }, status === 404 ? 404 : 502);
     }
-    const name = (body.name?.trim() || repoInfo.fullName.split("/")[1] || repoInfo.fullName).slice(0, 100);
-    const created = await deps.repo.createProject({ userId: user.id, name, notifyEmail: user.email });
+    // 레포 하나 = 프로젝트 하나. 두 번 눌러 동시에 들어온 요청도 하나만 처리한다 (인스턴스 안)
+    const importKey = `${user.id}|${repoInfo.id}`;
+    if (importing.has(importKey)) return send(c, { error: "이 레포를 이미 가져오는 중입니다. 잠시 뒤 목록을 확인하세요" }, 422);
+    importing.add(importKey);
+    let created: { id: string } | null = null;
     try {
-      await deps.repo.setProjectRepo(created.id, {
-        installationId: body.installationId,
-        repoId: repoInfo.id,
-        fullName: repoInfo.fullName,
-        branch: repoInfo.defaultBranch,
-        paths,
-      });
+      const link = { installationId: body.installationId, repoId: repoInfo.id, fullName: repoInfo.fullName, branch: repoInfo.defaultBranch, paths };
+      const existing = (await deps.repo.listProjects(user.id)).find((p) => p.repo?.repoId === repoInfo.id);
+      if (existing) {
+        // 이미 저장한 레포면 새로 만들지 않고 그 프로젝트의 묶을 파일을 바꿔 다시 점검한다 (이름·알림 설정은 그대로)
+        const before = existing.repo!.files.map((f) => f.path);
+        await deps.repo.setProjectRepo(existing.id, link);
+        const outcome = await syncProjectRepo({ repo: deps.repo, github, fetch: deps.fetch }, (await deps.repo.getProject(existing.id))!, { force: true });
+        if (outcome.kind !== "updated") {
+          // 고른 파일을 읽지 못했으면 전에 묶여 있던 파일로 되돌린다
+          await deps.repo.setProjectRepo(existing.id, { ...link, paths: before });
+          return send(c, { error: outcome.kind === "error" ? outcome.error : "다른 요청이 이 프로젝트를 처리 중입니다" }, 422);
+        }
+        return send(c, { project: await deps.repo.getProject(existing.id), ...outcome.out, skipped: outcome.skipped }, 200);
+      }
+      const name = (body.name?.trim() || repoInfo.fullName.split("/")[1] || repoInfo.fullName).slice(0, 100);
+      created = await deps.repo.createProject({ userId: user.id, name, notifyEmail: user.email });
+      await deps.repo.setProjectRepo(created.id, link);
       const linked = (await deps.repo.getProject(created.id))!;
       const outcome = await syncProjectRepo({ repo: deps.repo, github, fetch: deps.fetch }, linked, { force: true });
       if (outcome.kind !== "updated") {
@@ -548,8 +563,10 @@ export function createApp(deps: AppDeps) {
       const project = await deps.repo.getProject(created.id);
       return send(c, { project, ...outcome.out, skipped: outcome.skipped }, 201);
     } catch (e) {
-      await deps.repo.deleteProject(created.id).catch(() => {});
+      if (created) await deps.repo.deleteProject(created.id).catch(() => {});
       throw e;
+    } finally {
+      importing.delete(importKey);
     }
   });
 

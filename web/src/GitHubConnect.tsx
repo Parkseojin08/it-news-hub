@@ -67,6 +67,9 @@ function folderNote(f: PackageFolder, all: PackageFolder[]): string | null {
 interface Props {
   /** 프로젝트를 만들면 그 id 로 연다 */
   onCreated: (projectId: string) => void | Promise<void>;
+  /** 이미 저장한 레포 id → 프로젝트 id. 고르면 새로 만들지 않고 그 프로젝트를 연다 */
+  saved: Map<number, string>;
+  onOpen: (projectId: string) => void | Promise<void>;
   disabled?: boolean;
 }
 
@@ -91,7 +94,7 @@ function startStatus(): { linking: boolean; status: Promise<GithubStatus> } {
   return linking ? { linking: true, status: linking } : { linking: false, status: api.github() };
 }
 
-export function GitHubConnect({ onCreated, disabled }: Props) {
+export function GitHubConnect({ onCreated, saved, onOpen, disabled }: Props) {
   const ids = useId();
   const [status, setStatus] = useState<GithubStatus | null>(null);
   const [repos, setRepos] = useState<GithubRepo[] | null>(null);
@@ -233,8 +236,9 @@ export function GitHubConnect({ onCreated, disabled }: Props) {
             {repos?.length === 0 && <li className="mut">App 에 허용한 레포가 없습니다. 아래 “레포 추가”에서 고르세요.</li>}
             {shown.map((r) => (
               <li key={`${r.installationId}/${r.id}`}>
-                <button type="button" disabled={off} onClick={() => choose(r)}>
+                <button type="button" disabled={off} onClick={() => (saved.has(r.id) ? onOpen(saved.get(r.id)!) : choose(r))}>
                   <span>{r.fullName}</span>
+                  {saved.has(r.id) && <span className="tag t-manual">저장됨</span>}
                   {r.private && <span className="tag t-manual">비공개</span>}
                 </button>
               </li>

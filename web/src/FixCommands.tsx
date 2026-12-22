@@ -188,6 +188,11 @@ export function FixCommands({ results, cwd, file }: Props) {
               actions={<CopyButton text={text(g.lines)} label="복사" />}
             >
               <p className="mut">{g.desc}</p>
+              {g.node && (
+                <p className="fix-node">
+                  <b>Node {g.node.min} 이상</b>이 필요합니다 ({g.node.names.join(", ")}). 먼저 <code>node -v</code> 로 확인하세요.
+                </p>
+              )}
               <pre className="cmd" tabIndex={0} aria-label={`${g.title} 명령어`}>
                 <code>{text(g.lines)}</code>
               </pre>

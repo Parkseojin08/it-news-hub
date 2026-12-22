@@ -354,6 +354,9 @@ function ProjectsTab() {
         <aside>
           <GitHubConnect
             disabled={busy}
+            // 같은 레포가 여럿이면 서버와 같이 먼저 만든 것
+            saved={new Map([...(list ?? [])].reverse().flatMap((p) => (p.repo ? [[p.repo.repoId, p.id] as const] : [])))}
+            onOpen={openProject}
             onCreated={async (id) => {
               await refresh();
               await openProject(id);

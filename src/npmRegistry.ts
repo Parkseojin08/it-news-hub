@@ -4,6 +4,7 @@ export interface NpmPackageInfo {
   latest: string | null;
   versions: string[];
   deprecated: Record<string, string>; // 버전 -> deprecated 메시지
+  engines?: Record<string, string>; // 버전 -> engines.node 범위
 }
 
 export interface NpmConfig {
@@ -26,12 +27,15 @@ function encodeName(name: string): string {
 export function parseNpmDoc(doc: any): NpmPackageInfo {
   const versions = doc && typeof doc.versions === "object" ? Object.keys(doc.versions) : [];
   const deprecated: Record<string, string> = {};
+  const engines: Record<string, string> = {};
   for (const v of versions) {
     const d = doc.versions[v]?.deprecated;
     if (typeof d === "string" && d.length > 0) deprecated[v] = d;
+    const node = doc.versions[v]?.engines?.node; // 옛 패키지는 engines 가 배열이거나 없다
+    if (typeof node === "string" && node.trim()) engines[v] = node.trim();
   }
   const latest = typeof doc?.["dist-tags"]?.latest === "string" ? doc["dist-tags"].latest : null;
-  return { latest, versions, deprecated };
+  return { latest, versions, deprecated, engines };
 }
 
 export async function fetchNpmInfos(
@@ -42,7 +46,7 @@ export async function fetchNpmInfos(
   const uniq = [...new Set(names)].sort();
   const res = await mapLimit(uniq, cfg.concurrency, async (name) => {
     try {
-      // 축약 문서(install-v1)에도 dist-tags, versions, versions[v].deprecated 가 들어 있다 (실제 응답으로 확인)
+      // 축약 문서(install-v1)에도 dist-tags, versions, versions[v].deprecated·engines 가 들어 있다 (실제 응답으로 확인)
       const r = await fetchWithTimeout(fetchFn, `${cfg.baseUrl}/${encodeName(name)}`, {
         headers: { accept: "application/vnd.npm.install-v1+json" },
         timeoutMs: cfg.timeoutMs,

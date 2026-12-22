@@ -255,6 +255,32 @@ describe("레포 하나 = 프로젝트 하나, 그 안의 lock 파일 여러 개
     expect(Object.fromEntries(Object.entries(a.result.viaBySource ?? {}).map(([k, v]) => [k, v.pm]))).toEqual({ "client/yarn.lock": "yarn", "package-lock.json": undefined });
   });
 
+  test("같은 레포를 다시 가져와도 프로젝트는 하나다 (묶을 파일만 바뀌고 이름은 그대로)", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    const again = await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, paths: ["package-lock.json"], name: "다른 이름" }));
+    expect(again.status).toBe(200);
+    const j = (await again.json()) as any;
+    expect([j.project.id, j.project.name]).toEqual([p.id, p.name]);
+    expect(j.project.repo.files.map((f: any) => f.path)).toEqual(["package-lock.json"]);
+    expect((await s.repo.listProjects(USER)).length).toBe(1);
+
+    // 읽지 못하는 파일을 고르면 전에 묶은 파일로 되돌리고 프로젝트는 남긴다
+    s.gh.state.files["broken/package-lock.json"] = { text: "not a lock", sha: "x1" };
+    expect((await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, paths: ["broken/package-lock.json"] }))).status).toBe(422);
+    expect((await s.repo.listProjects(USER)).map((x) => x.repo!.files.map((f) => f.path))).toEqual([["package-lock.json"]]);
+    expect((await rowsOf(s, p.id)).length).toBeGreaterThan(0);
+  });
+
+  test("두 번 눌러 동시에 가져와도 하나만 만든다", async () => {
+    const s = setup();
+    await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));
+    const go = () => s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, paths: ["package-lock.json"] }));
+    const statuses = (await Promise.all([go(), go()])).map((r) => r.status).sort();
+    expect(statuses[0]).toBe(201);
+    expect((await s.repo.listProjects(USER)).length).toBe(1);
+  });
+
   test("고른 파일을 하나도 읽지 못하면 프로젝트를 남기지 않는다", async () => {
     const s = setup();
     await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));

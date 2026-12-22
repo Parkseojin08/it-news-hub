@@ -29,6 +29,8 @@ export interface FixGroup {
   desc: string;
   lines: string[];
   items: FixItem[];
+  /** 지금보다 높은 Node 가 필요한 패키지와, 모두 만족하는 데 필요한 가장 낮은 Node 버전 */
+  node: { names: string[]; min: string } | null;
 }
 
 export interface ManualItem {
@@ -108,6 +110,8 @@ const PM: Record<Pm, PmCommands> = {
 };
 /** 버전 비교 (숫자는 숫자로) */
 const newer = (a: string, b: string) => (a.localeCompare(b, "en", { numeric: true }) >= 0 ? a : b);
+/** 화면에 넣는 engines.node 원문. 레지스트리 값이라 길면 자른다 */
+const short = (s: string) => (s.length > 40 ? `${s.slice(0, 40)}…` : s);
 const KIND_LABEL: Record<Placement["direct"][number]["kind"], string> = { prod: "", dev: "개발용", optional: "선택", peer: "peer" };
 
 const KIND_ORDER: Placement["direct"][number]["kind"][] = ["prod", "dev", "optional", "peer"];
@@ -136,6 +140,14 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
   const manual: ManualItem[] = [];
   let noPlacement = 0;
   const fixed = new Set<string>();
+  const nodes = new Map<GroupId, { names: string[]; min: string }>();
+  const needNode = (group: GroupId, r: PackageResult): string => {
+    if (!r.nodeNeed) return "";
+    const cur = nodes.get(group) ?? { names: [], min: r.nodeNeed.min };
+    if (!cur.names.includes(r.name)) cur.names.push(r.name);
+    nodes.set(group, { names: cur.names, min: newer(r.nodeNeed.min, cur.min) });
+    return `Node ${short(r.nodeNeed.requires)} 필요`;
+  };
 
   const waiting: WaitItem[] = [];
 
@@ -184,7 +196,8 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
         m("워크스페이스 경로 형식이 특이해 명령어에서 뺐습니다.");
         continue;
       }
-      const group = isBreaking(r.version, to, r.majorChange) ? "major" : "direct";
+      // 더 높은 Node 를 요구하면 같은 메이저라도 바로 실행하지 않는다 (yarn v1 은 Node 가 맞지 않으면 설치를 멈춘다)
+      const group = isBreaking(r.version, to, r.majorChange) || r.nodeNeed ? "major" : "direct";
       for (const d of via.direct) {
         const key = `${group}|${pm}|${PM[pm].lineKey(d.kind, d.workspace)}`;
         const line = installs.get(key) ?? { group, pm, workspace: d.workspace, kind: d.kind, specs: [] };
@@ -200,13 +213,13 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
         r.fitsParents === false && via.parents.length
           ? `${via.parents.join(", ")} 아래에는 옛 버전이 따로 남을 수 있음`
           : "";
-      items[group].push({ name: r.name, from: r.version, to, kev, note: [where, stale].filter(Boolean).join(" · ") });
+      items[group].push({ name: r.name, from: r.version, to, kev, note: [where, needNode(group, r), stale].filter(Boolean).join(" · ") });
     } else if (PM[pm].update && r.fitsParents === true) {
       // npm update·yarn up -R 은 하위 의존성도 선언된 범위 안에서 올린다
       const list = updates.get(pm) ?? [];
       if (!list.includes(r.name)) list.push(r.name);
       updates.set(pm, list);
-      items.update.push({ name: r.name, from: r.version, to, kev, note: [`${via.parents.join(", ")} 의 범위 안`, devNote].filter(Boolean).join(" · ") });
+      items.update.push({ name: r.name, from: r.version, to, kev, note: [`${via.parents.join(", ")} 의 범위 안`, needNode("update", r), devNote].filter(Boolean).join(" · ") });
     } else if (via.roots.some((n) => upgrading.has(n))) {
       waiting.push({ name: r.name, version: r.version, kev, via: via.roots.filter((n) => upgrading.has(n)) });
       continue;
@@ -218,7 +231,7 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
       map.set(k, newer(to, map.get(k) ?? to));
       overrides.set(pm, map);
       const why = via.parents.length ? `${via.parents.join(", ")} 가 허용하는 범위(${via.ranges.join(", ")}) 밖` : "상위 범위를 알 수 없음";
-      items.override.push({ name: r.name, from: r.version, to, kev, note: [why, devNote].filter(Boolean).join(" · ") });
+      items.override.push({ name: r.name, from: r.version, to, kev, note: [why, needNode("override", r), devNote].filter(Boolean).join(" · ") });
     }
     fixed.add(`${r.name}@${r.version}`);
   }
@@ -249,6 +262,7 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
       desc: "고친 버전 이상, 같은 메이저의 최신으로 올립니다. 함께 딸려 오는 하위 패키지도 새로 받습니다. package.json 범위도 바뀝니다.",
       lines: installLines("direct"),
       items: items.direct,
+      node: nodes.get("direct") ?? null,
     });
   }
   if (items.update.length) {
@@ -259,6 +273,7 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
       desc: "상위 패키지가 허용하는 범위 안이라 package.json 을 건드리지 않고 lock 파일만 바뀝니다.",
       lines: updateLines,
       items: items.update,
+      node: nodes.get("update") ?? null,
     });
   }
   if (items.override.length) {
@@ -272,6 +287,7 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
         "상위 패키지가 새 버전에서 동작하는지 확인하세요. 상위 패키지를 올려 해결되면 지워도 됩니다.",
       lines: overrideLines,
       items: items.override,
+      node: nodes.get("override") ?? null,
     });
   }
   if (items.major.length) {
@@ -279,9 +295,10 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
       id: "major",
       risk: "check",
       title: "호환이 깨질 수 있는 업데이트",
-      desc: "고친 버전이 다음 메이저(0.x 는 두 번째 숫자)에만 있습니다. 바뀐 점(changelog)을 확인한 뒤 실행하세요. 한 번 올린 뒤 lock 파일을 다시 올리면 남은 것을 다시 알려 줍니다.",
+      desc: "고친 버전이 다음 메이저(0.x 는 두 번째 숫자)에만 있거나, 지금보다 높은 Node 버전이 필요합니다. 바뀐 점(changelog)을 확인한 뒤 실행하세요. 한 번 올린 뒤 lock 파일을 다시 올리면 남은 것을 다시 알려 줍니다.",
       lines: installLines("major"),
       items: items.major,
+      node: nodes.get("major") ?? null,
     });
   }
   return { groups, manual: manual.sort(byName), waiting, noPlacement, fixable: fixed.size };

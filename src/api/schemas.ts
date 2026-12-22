@@ -1,5 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import { MAX_PACKAGES } from "../lockfile";
+import { MAX_PARENTS } from "../placement";
 
 // OpenAPI 문서와 요청 검증에 함께 쓰는 스키마.
 // RSSHub lib/api 처럼 라우트마다 createRoute 로 정의하고 /api/openapi.json 으로 문서를 만든다.
@@ -17,7 +18,8 @@ export const PlacementSchema = z
       .array(z.object({ workspace: z.string().max(300), kind: z.enum(["prod", "dev", "optional", "peer"]) }))
       .max(200)
       .openapi({ description: "루트(\"\")나 워크스페이스가 직접 선언한 자리" }),
-    parents: z.array(z.string().max(214)).max(5).openapi({ description: "이 설치본을 쓰는 상위 패키지 (최대 5개)" }),
+    parents: z.array(z.string().max(214)).max(MAX_PARENTS).openapi({ description: "이 설치본을 쓰는 상위 패키지" }),
+    parentsAll: z.boolean().optional().openapi({ description: "상위 패키지가 5개 이상일 때 빠진 것이 없다는 표시" }),
     ranges: z.array(z.string().max(300)).max(50).openapi({ description: "상위 패키지들이 선언한 범위" }),
     roots: z.array(z.string().max(214)).max(20).openapi({ description: "이 설치본에 닿는 직접 의존성 이름" }),
     devOnly: z.boolean(),
@@ -46,6 +48,7 @@ export const VulnSchema = z
     vector: z.string().nullable(),
     fixedVersions: z.array(z.string()),
     activelyExploited: z.boolean().openapi({ description: "CVE 가 CISA KEV 사본에 있음" }),
+    malicious: z.boolean().optional().openapi({ description: "악성 코드가 들어간 배포판 (OSV MAL- 기록, CWE-506)" }),
     url: z.string(),
   })
   .openapi("Vuln");
@@ -58,6 +61,7 @@ export const PackageResultSchema = z
     failureReasons: z.array(z.string()),
     vulns: z.array(VulnSchema),
     activelyExploited: z.boolean(),
+    malicious: z.boolean().optional(),
     maxScore: z.number().nullable(),
     deprecated: z.string().nullable(),
     latest: z.string().nullable(),

@@ -1,6 +1,6 @@
 # 배포 권장 설정
 
-## 0. 현재 배포 상태 (2026-12-17)
+## 0. 현재 배포 상태 (2026-12-22)
 
 | 구성 | 위치 | 상태 |
 | --- | --- | --- |
@@ -8,7 +8,7 @@
 | 백엔드 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | live. main 푸시 후 CI(`ci.yml`)가 통과하면 자동 배포 (Auto-Deploy: After CI Checks Pass, 2026-12-17 확인) |
 | API 문서 | https://it-news-hub-api.onrender.com/api/reference | 동작 |
 | 웹 | Vercel `it-news-hub` https://it-news-hub-pi.vercel.app | READY. 2026-12-17 저장소 연결(Settings → Git). main 푸시 시 자동 배포, 루트 디렉터리 `web` |
-| DB | Supabase `it-news-hub` (ap-northeast-2) | 마이그레이션 0001~0004 적용. API 가 `DATABASE_URL` 로 접속 |
+| DB | Supabase `it-news-hub` (ap-northeast-2) | 마이그레이션 0001~0009 적용. API 가 `DATABASE_URL` 로 접속 |
 | RSSHub | Render `it-news-hub-rsshub` (무료 Docker, 싱가포르) https://it-news-hub-rsshub.onrender.com | live. 공식 이미지를 다이제스트로 고정 (`rsshub/Dockerfile`) |
 | 예약 수집 ① | GitHub Actions `collect` (매시 7·37분 UTC) | 켜짐. 실제로는 늦거나 빠진다 (켠 뒤 21시간에 2회) |
 | 예약 수집 ② | Supabase pg_cron `it-news-hub-collect` (매시 17·47분 UTC) | 동작. Vault `collect_token` 등록, 2026-12-17 호출 200 확인. 2026-12-17 Render 에 `GITHUB_API_TOKEN`(권한 없는 fine-grained 토큰)을 넣어 이 경로에서도 GitHub Advisory 를 받는다 |
@@ -16,15 +16,13 @@
 
 넣어 둔 값:
 
-- Render API: `DATABASE_URL`, `COLLECT_TOKEN`, `GITHUB_API_TOKEN`(비밀값), `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable 키), `WEB_ORIGIN`, `WEB_BASE_URL`, `RSSHUB_BASE_URL`
+- Render API: `DATABASE_URL`, `COLLECT_TOKEN`, `GITHUB_API_TOKEN`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET`(비밀값), `MAIL_FROM`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable 키), `WEB_ORIGIN`, `WEB_BASE_URL`, `RSSHUB_BASE_URL`
 - Render RSSHub: `NODE_ENV=production`, `CACHE_TYPE=memory`
 - GitHub Secrets: `COLLECT_URL`, `COLLECT_TOKEN`
 - Supabase Vault: `collect_url`, `collect_token`
 - Vercel: `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
 
-아직 없는 값 (비밀값이라 사용자가 넣는다):
-
-- Render API `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `MAIL_FROM` (메일 보고, 7 참고). `GITHUB_API_TOKEN` 은 만료일(발급 후 약 1년)에 다시 발급해 바꾼다
+빠진 값은 없다 (2026-12-22 확인). `GITHUB_API_TOKEN` 은 만료일(발급 후 약 1년)에 사용자가 다시 발급해 바꾼다.
 
 GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `https://nznqkaxpbmpmfyjxqcih.supabase.co/auth/v1/callback`), Supabase GitHub 공급자 켬, Site URL `https://it-news-hub-pi.vercel.app`, Redirect URL `https://it-news-hub-pi.vercel.app/**`. `/auth/v1/authorize?provider=github` 가 GitHub 로 302 이동하는 것까지 확인.
 
@@ -39,7 +37,7 @@ GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `htt
 | 환경 변수 | `.env.example` 의 이름 (DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY, COLLECT_TOKEN, RSSHUB_BASE_URL, WEB_ORIGIN, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN, MAIL_FROM, WEB_BASE_URL, 선택 GITHUB_API_TOKEN) |
 
 - Bun: Render 네이티브 런타임이 Bun 을 지원한다. 버전은 저장소 루트의 `.bun-version`(1.4.5)으로 고정했다. `BUN_VERSION` 환경 변수를 넣으면 그 값이 우선한다 (docs/verification.md).
-- 무료 서비스는 15분 동안 요청이 없으면 잠들고, 깨우는 데 약 1분 걸린다. 수집 워크플로는 시간 초과 300초 + 1회 재시도다.
+- 무료 서비스는 15분 동안 요청이 없으면 잠들고, 깨우는 데 약 1분 걸린다. 수집 워크플로는 먼저 최대 5분 동안 서버를 깨우고, 시간 초과 300초로 부른 뒤 실패하면 1회 재시도한다. 다른 수집이 돌고 있어 건너뛰면 최대 17분 동안 1분마다 다시 부른다 (D-44).
 - 서버 안에 스케줄러는 없다.
 - API 문서: 배포 주소의 `/api/openapi.json`(OpenAPI 3.1), `/api/reference`(Scalar 화면).
 
@@ -87,14 +85,18 @@ GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `htt
 **사용자가 할 일** (비밀값은 본인만 다룬다)
 
 1. 메일 전용 Google 계정을 만들고 2단계 인증을 켠다.
-2. 그 계정으로 [Google Cloud](https://console.cloud.google.com/) 에서 프로젝트를 만들고 Gmail API 를 켠다.
-3. Google Auth Platform 을 시작한다: 앱 이름, 대상 "외부". 데이터 액세스에 `https://www.googleapis.com/auth/gmail.send` 를 추가한다.
-4. 대상(Audience)에서 "앱 게시"를 눌러 **프로덕션**으로 바꾼다. "테스트" 상태에서 받은 갱신 토큰은 7일 뒤에 끊긴다.
-5. 클라이언트에서 "데스크톱 앱" OAuth 클라이언트를 만들고 JSON 을 내려받는다.
-6. `node scripts/gmail-connect.mjs <JSON 경로>` 를 실행하고 전용 계정으로 허용한다. 환경 변수 4개가 클립보드에 들어간다 (화면에는 찍지 않는다).
-7. Render → Environment → Edit → Add variable → Import from .env 에 붙여 넣고 저장한다. 내려받은 JSON 은 지운다.
+2. 그 계정으로 [Google Cloud](https://console.cloud.google.com/) 에서 프로젝트를 **새로** 만들고 Gmail API 를 켠다.
+3. [개인 모드 설정 화면](https://console.cloud.google.com/auth/overview/personal?clientType=desktop)을 그 프로젝트로 열어 "데스크톱 앱" OAuth 클라이언트를 만들고 JSON 을 내려받는다.
+4. `node scripts/gmail-connect.mjs <JSON 경로>` 를 실행하고 전용 계정으로 허용한다. 동의 화면에서 **"메일 보내기" 상자를 꼭 선택한다** (빠뜨리면 메일을 보낼 수 없다). 환경 변수 4개가 클립보드에 들어간다 (화면에는 찍지 않는다).
+5. Render → Environment → Edit → Add variable → Import from .env 에 붙여 넣고 저장한다. 내려받은 JSON 은 지운다.
 
-연결은 전용 계정의 비밀번호를 바꾸거나, 권한을 취소하거나, 6개월 동안 쓰지 않으면 끊긴다. 끊기면 6번부터 다시 한다. 개인 Gmail 의 하루 발송 한도는 500통이다.
+**개인 모드를 쓰는 이유**
+
+- 앱 게시와 Google 검증이 필요 없고, 갱신 토큰이 7일 뒤에 끊기지 않는다.
+- "외부" 앱은 "테스트" 상태면 갱신 토큰이 7일 뒤에 끊기고, 게시하려면 브랜딩에 홈페이지와 개인정보처리방침 주소를 넣어야 한다.
+- 이미 "외부"로 만든 프로젝트는 개인 모드로 바꿀 수 없다. 새 프로젝트를 만든다.
+
+연결은 전용 계정의 비밀번호를 바꾸거나, 권한을 취소하거나, 6개월 동안 쓰지 않으면 끊긴다. 끊기면 4번부터 다시 한다. 개인 Gmail 의 하루 발송 한도는 500통이다.
 
 ## 8. GitHub 레포 연결 (GitHub App)
 

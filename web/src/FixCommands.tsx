@@ -1,6 +1,6 @@
 // 점검 결과 → 프로젝트 터미널에 붙여 넣을 고치는 명령어
 import { useEffect, useId, useMemo, useState } from "react";
-import { buildFixPlan, cdLine, forShell, planSummary, planTotal, type FixGroup, type Shell } from "./fix";
+import { buildFixPlan, cdLine, forShell, planSummary, planTotal, type FixGroup, type PnpmMajor, type Shell } from "./fix";
 import type { PackageResult } from "./types";
 
 interface Props {
@@ -11,6 +11,8 @@ interface Props {
   file?: string;
   /** lock 파일 폴더에 package.json 이 없음. 설치 명령이 상위 폴더의 package.json 을 바꾸므로 명령어 대신 이유를 보여 준다 */
   noManifest?: boolean;
+  /** 레포와 연결된 프로젝트. 안내 문구가 다르다 (직접 올리기 대신 다시 가져오기) */
+  linked?: boolean;
 }
 
 const RISK_LABEL: Record<FixGroup["risk"], string> = { safe: "바로 실행", check: "확인 후 실행" };
@@ -61,6 +63,8 @@ function initialShell(): Shell {
   if (saved === "unix" || saved === "powershell" || saved === "cmd") return saved;
   return /Windows/i.test(navigator.userAgent) ? "powershell" : "unix";
 }
+const PNPM_KEY = "itnh.pnpm";
+const PNPM_LABEL: Record<PnpmMajor, string> = { "11": "pnpm 11 이상", "10": "pnpm 10 이하" };
 const SHELL_TIP: Record<Shell, string> = {
   unix: "여러 줄을 한 번에 붙여 넣으면 차례로 실행됩니다.",
   powershell:
@@ -110,12 +114,24 @@ function Fold({
   );
 }
 
-export function FixCommands({ results, cwd, file, noManifest }: Props) {
+/** 악성 배포판·실제 공격 중 표시 점 */
+function UrgentDot({ it }: { it: { kev: boolean; malicious?: boolean } }) {
+  if (!it.kev && !it.malicious) return null;
+  const label = it.malicious ? "악성 패키지" : "실제 공격 중";
+  return <span className="kev-dot" title={label} aria-label={label} role="img" />;
+}
+
+export function FixCommands({ results, cwd, file, noManifest, linked }: Props) {
   const cd = cwd ? cdLine(cwd) : null;
   const [shell, setShellState] = useState<Shell>(initialShell);
   const setShell = (v: Shell) => {
     setShellState(v);
     localStorage.setItem(SHELL_KEY, v);
+  };
+  const [pnpm, setPnpmState] = useState<PnpmMajor>(() => (localStorage.getItem(PNPM_KEY) === "10" ? "10" : "11"));
+  const setPnpm = (v: PnpmMajor) => {
+    setPnpmState(v);
+    localStorage.setItem(PNPM_KEY, v);
   };
   const [open, setOpen] = useState(true);
   /** cd 를 앞에 붙이고 고른 셸 형태로 */
@@ -123,10 +139,14 @@ export function FixCommands({ results, cwd, file, noManifest }: Props) {
   const text = (lines: string[]) => shaped(lines).join("\n");
   const hid = useId();
   const sid = useId();
-  const kevCount = results.filter((r) => r.activelyExploited).length;
+  const pid = useId();
+  const kevCount = results.filter((r) => r.activelyExploited || r.malicious).length;
+  const hasMalicious = results.some((r) => r.malicious);
   const [kevOnly, setKevOnly] = useState(false);
-  const plan = useMemo(() => buildFixPlan(results, { kevOnly: kevOnly && kevCount > 0 }), [results, kevOnly, kevCount]);
-  const safe = plan.groups.filter((g) => g.risk === "safe");
+  const plan = useMemo(() => buildFixPlan(results, { kevOnly: kevOnly && kevCount > 0, pnpm }), [results, kevOnly, kevCount, pnpm]);
+  // 파일을 먼저 고쳐야 하는 묶음은 한 번에 복사하는 명령에서 뺀다
+  const runnable = plan.groups.filter((g) => !g.edit);
+  const safe = runnable.filter((g) => g.risk === "safe");
   const hasTargets = plan.groups.length > 0 || plan.manual.length > 0 || plan.waiting.length > 0 || plan.noPlacement > 0;
   if (!hasTargets && !kevOnly) return null;
 
@@ -167,11 +187,30 @@ export function FixCommands({ results, cwd, file, noManifest }: Props) {
             {kevCount > 0 && (
               <label className="check">
                 <input type="checkbox" checked={kevOnly} onChange={(e) => setKevOnly(e.target.checked)} />
-                실제 공격 중인 것만
+                {hasMalicious ? "실제 공격 중·악성만" : "실제 공격 중인 것만"}
               </label>
             )}
-            {safe.length > 0 && safe.length < plan.groups.length && <CopyButton text={text(safe.flatMap((g) => g.lines))} label="바로 실행할 것만 복사" />}
-            {plan.groups.length > 0 && <CopyButton text={text(plan.groups.flatMap((g) => g.lines))} label="명령어 전부 복사" primary />}
+            {plan.asksPnpm && (
+              <div className="seg" role="radiogroup" aria-labelledby={pid}>
+                <span id={pid} className="sr">
+                  pnpm 버전
+                </span>
+                {(Object.keys(PNPM_LABEL) as PnpmMajor[]).sort().reverse().map((k) => (
+                  <label key={k} className={pnpm === k ? "on" : ""}>
+                    <input type="radio" name={pid} checked={pnpm === k} onChange={() => setPnpm(k)} />
+                    {PNPM_LABEL[k]}
+                  </label>
+                ))}
+              </div>
+            )}
+            {safe.length > 0 && safe.length < runnable.length && <CopyButton text={text(safe.flatMap((g) => g.lines))} label="바로 실행할 것만 복사" />}
+            {runnable.length > 0 && (
+              <CopyButton
+                text={text(runnable.flatMap((g) => g.lines))}
+                label={runnable.length < plan.groups.length ? "명령어 복사 (파일 편집 제외)" : "명령어 전부 복사"}
+                primary
+              />
+            )}
           </div>
         )}
       </div>
@@ -204,6 +243,22 @@ export function FixCommands({ results, cwd, file, noManifest }: Props) {
                   <b>Node {g.node.min} 이상</b>이 필요합니다 ({g.node.names.join(", ")}). 먼저 <code>node -v</code> 로 확인하세요.
                 </p>
               )}
+              {g.warn && <p className="fix-node">{g.warn}</p>}
+              {g.edit && (
+                <>
+                  <div className="fix-edit">
+                    <p>
+                      1. lock 파일과 같은 폴더의 <code>{g.edit.file}</code> 에 아래 내용을 넣으세요. 파일이 없으면 새로 만들고, 이미 <code>overrides:</code> 가 있으면 그 아래에 줄만
+                      추가하세요. <span className="mut">pnpm 버전은 <code>pnpm -v</code> 로 확인합니다.</span>
+                    </p>
+                    <CopyButton text={g.edit.text} label="파일 내용 복사" />
+                  </div>
+                  <pre className="cmd" tabIndex={0} aria-label={`${g.edit.file} 에 넣을 내용`}>
+                    <code>{g.edit.text}</code>
+                  </pre>
+                  <p>2. 저장한 뒤 실행하세요.</p>
+                </>
+              )}
               <pre className="cmd" tabIndex={0} aria-label={`${g.title} 명령어`}>
                 <code>{text(g.lines)}</code>
               </pre>
@@ -212,8 +267,9 @@ export function FixCommands({ results, cwd, file, noManifest }: Props) {
                 <ul className="fix-items">
                   {g.items.map((it) => (
                     <li key={`${it.name}@${it.from}`}>
-                      {it.kev && <span className="kev-dot" title="실제 공격 중" aria-label="실제 공격 중" />}
-                      <code>{it.name}</code> {it.from} → <b>{it.to}</b> 이상
+                      <UrgentDot it={it} />
+                      <code>{it.name}</code> {it.from} → <b>{it.to}</b>
+                      {it.down ? "" : " 이상"}
                       {it.note && <span className="mut"> · {it.note}</span>}
                     </li>
                   ))}
@@ -236,7 +292,7 @@ export function FixCommands({ results, cwd, file, noManifest }: Props) {
               <ul className="fix-items">
                 {plan.waiting.map((w) => (
                   <li key={`${w.name}@${w.version}`}>
-                    {w.kev && <span className="kev-dot" title="실제 공격 중" aria-label="실제 공격 중" />}
+                    <UrgentDot it={w} />
                     <code>{w.name}</code> {w.version} <span className="mut">· {w.via.join(", ")} 를 통해 설치됨</span>
                   </li>
                 ))}
@@ -249,7 +305,7 @@ export function FixCommands({ results, cwd, file, noManifest }: Props) {
               <ul className="fix-items">
                 {plan.manual.map((m) => (
                   <li key={`${m.name}@${m.version}`}>
-                    {m.kev && <span className="kev-dot" title="실제 공격 중" aria-label="실제 공격 중" />}
+                    <UrgentDot it={m} />
                     <code>{m.name}</code> {m.version} <span className="mut">· {m.reason}</span>
                   </li>
                 ))}
@@ -260,7 +316,8 @@ export function FixCommands({ results, cwd, file, noManifest }: Props) {
           {plan.noPlacement > 0 && (
             <p className="alert warn">
               <span>
-                {plan.noPlacement}개는 의존성 위치 정보가 없어 명령어를 만들지 못했습니다. 이 기능 전에 저장한 결과라면 lock 파일을 다시 올리거나(레포는 "지금 다시 가져오기") 다시 점검하면 만들어집니다.
+                {plan.noPlacement}개는 저장된 의존성 위치 정보가 없거나 모자라 명령어를 만들지 못했습니다.{" "}
+                {linked ? "위의 “지금 다시 가져오기”를 누르세요." : "lock 파일을 다시 올리세요. “다시 점검”만으로는 만들어지지 않습니다."}
               </span>
             </p>
           )}

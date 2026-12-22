@@ -54,8 +54,8 @@ describe("고치는 명령어", () => {
     expect(plan.groups.map((g) => [g.id, g.risk])).toEqual([["update", "safe"], ["override", "check"]]);
     expect(plan.groups[0]!.lines).toEqual(["npm update ms"]);
     expect(plan.groups[1]!.lines).toEqual([
-      'npm pkg set "overrides[@babel/traverse@7.20.0]=^7.23.2"',
-      'npm pkg set "overrides[qs@6.7.0]=^6.7.3"',
+      'npm pkg set "overrides[x][@babel/traverse]=^7.23.2"',
+      'npm pkg set "overrides[express][qs]=^6.7.3"',
       "npm install",
     ]);
   });
@@ -164,11 +164,101 @@ describe("고치는 명령어", () => {
         r("vitest", "1.0.0", { recommended: "1.6.1", via: pn({ direct: [{ workspace: "packages/web", kind: "dev" }], roots: ["vitest"] }) }),
         r("ms", "2.0.0", { recommended: "2.0.1", via: pn({ parents: ["debug"], roots: ["other"] }) }),
       ],
+      { kevOnly: false, pnpm: "10" },
+    );
+    // 워크스페이스가 있는 레포에서는 루트에 -w 가 있어야 한다 (pnpm 9)
+    expect(joinLines(plan.groups)).toBe(
+      ['pnpm add "express@^4.20.0" -w', 'pnpm add -D "vitest@^1.6.1" --dir packages/web', 'npm pkg set "pnpm.overrides[ms@2.0.0]=^2.0.1"', "pnpm install"].join("\n"),
+    );
+  });
+
+  test("pnpm 11 이상: package.json 대신 pnpm-workspace.yaml 에 넣을 내용을 준다. 워크스페이스가 없으면 -w 도 없다", () => {
+    const pn = (p: Partial<Placement>) => place({ ...p, pm: "pnpm" });
+    const plan = buildFixPlan(
+      [
+        r("express", "4.17.1", { recommended: "4.20.0", via: pn({ direct: [{ workspace: "", kind: "prod" }], roots: ["express"] }) }),
+        r("ms", "2.0.0", { recommended: "2.0.1", via: pn({ parents: ["debug"], roots: ["other"] }) }),
+        r("@babel/traverse", "7.20.0", { recommended: "7.23.2", via: pn({ parents: ["x"], roots: ["other"] }) }),
+      ],
       { kevOnly: false },
     );
-    expect(joinLines(plan.groups)).toBe(
-      ['pnpm add "express@^4.20.0"', 'pnpm add -D "vitest@^1.6.1" --dir packages/web', 'npm pkg set "pnpm.overrides[ms@2.0.0]=^2.0.1"', "pnpm install"].join("\n"),
+    expect(plan.asksPnpm).toBe(true);
+    expect(plan.groups[0]!.lines).toEqual(['pnpm add "express@^4.20.0"']);
+    expect(plan.groups[0]!.edit).toBeUndefined();
+    expect(plan.groups[1]!.lines).toEqual(["pnpm install"]);
+    expect(plan.groups[1]!.edit).toEqual({ file: "pnpm-workspace.yaml", text: 'overrides:\n  "@babel/traverse@7.20.0": "^7.23.2"\n  "ms@2.0.0": "^2.0.1"' });
+  });
+
+  test("npm: 상위 패키지 전부에 키를 넣고, 상위도 함께 강제하면 그 위에도 넣는다", () => {
+    const out = (extra: Partial<PackageResult>) => ({ fitsParents: false, ...extra });
+    const plan = buildFixPlan(
+      [
+        // handlebars → optimist → minimist, mkdirp → minimist
+        r("optimist", "0.6.0", out({ recommended: "0.6.1", via: place({ parents: ["handlebars"], ranges: ["0.6.0"] }) })),
+        r("minimist", "0.0.8", out({ recommended: "1.2.6", via: place({ parents: ["mkdirp", "optimist"], ranges: ["0.0.8"] }) })),
+      ],
+      { kevOnly: false },
     );
+    expect(plan.groups[0]!.lines).toEqual([
+      'npm pkg set "overrides[handlebars][minimist]=^1.2.6" "overrides[mkdirp][minimist]=^1.2.6" "overrides[optimist][minimist]=^1.2.6"',
+      'npm pkg set "overrides[handlebars][optimist]=^0.6.1"',
+      "npm install",
+    ]);
+  });
+
+  test("상위 패키지가 5개에서 잘린 예전 기록은 명령어를 만들지 않고 다시 올리라고 한다", () => {
+    const parents = ["a", "b", "c", "d", "e"];
+    const one = (v: Partial<Placement>) => buildFixPlan([r("qs", "6.7.0", { recommended: "6.7.3", fitsParents: false, via: place({ parents, ranges: ["6.7.0"], ...v }) })], { kevOnly: false });
+    expect(one({}).noPlacement).toBe(1);
+    expect(one({}).groups).toEqual([]);
+    expect(one({ parentsAll: true }).groups[0]!.lines[0]).toContain("overrides[e][qs]");
+    // 이름 단위로만 지정하는 bun 은 상위 패키지 목록을 쓰지 않는다
+    expect(one({ pm: "bun" }).groups[0]!.lines[0]).toBe('npm pkg set "overrides[qs]=^6.7.3"');
+  });
+
+  test("yarn berry: 상위 패키지가 적은 범위를 키로. = 이 든 범위는 상위 패키지/이름 키로", () => {
+    const yb = (p: Partial<Placement>) => place({ ...p, pm: "yarn-berry" });
+    const plan = buildFixPlan(
+      [
+        r("braces", "2.3.2", { recommended: "3.0.3", majorChange: true, fitsParents: false, via: yb({ parents: ["micromatch"], ranges: ["^2.3.1", "~2.3.0 || 2.x"] }) }),
+        r("ms", "2.0.0", { recommended: "2.0.1", fitsParents: false, via: yb({ parents: ["@a/b", "debug"], ranges: [">=1.0.0"] }) }),
+      ],
+      { kevOnly: false },
+    );
+    expect(plan.groups[0]!.lines).toEqual([
+      'npm pkg set "resolutions[braces@^2.3.1]=^3.0.3" "resolutions[braces@~2.3.0 || 2.x]=^3.0.3"',
+      'npm pkg set "resolutions[@a/b/ms]=^2.0.1" "resolutions[debug/ms]=^2.0.1"',
+      "yarn install",
+    ]);
+  });
+
+  test("상위 패키지 이름과 범위도 셸에 끼어들 수 없다", () => {
+    const evil = buildFixPlan([r("qs", "6.7.0", { recommended: "6.7.3", fitsParents: false, via: place({ parents: ['x"; rm -rf ~; "'], ranges: ["6.7.0"] }) })], { kevOnly: false });
+    expect(evil.groups).toEqual([]);
+    expect(evil.manual).toHaveLength(1);
+    const range = buildFixPlan([r("qs", "6.7.0", { recommended: "6.7.3", fitsParents: false, via: place({ pm: "yarn-berry", parents: ["x"], ranges: ["$(whoami)"] }) })], { kevOnly: false });
+    expect(range.groups[0]!.lines[0]).toBe('npm pkg set "resolutions[x/qs]=^6.7.3"');
+  });
+
+  test("악성 버전: 안전한 이전 버전이면 그 버전만, 없으면 제거 안내. 다른 업데이트를 기다리지 않는다", () => {
+    const plan = buildFixPlan(
+      [
+        r("express", "4.17.1", { recommended: "4.20.0", via: place({ direct: [{ workspace: "", kind: "prod" }], roots: ["express"] }) }),
+        r("chalk", "5.6.1", { malicious: true, recommended: "5.6.0", via: root() }),
+        r("debug", "4.4.2", { malicious: true, recommended: "4.4.1", fitsParents: true, via: place({ parents: ["express"], ranges: ["^4.0.0"], roots: ["express"] }) }),
+        r("crossenv", "6.1.1", { malicious: true, recommendedKind: "no_fix", via: root() }),
+        r("a-nofix", "1.0.0", { recommendedKind: "no_fix", via: root() }),
+      ],
+      { kevOnly: false },
+    );
+    expect(plan.groups.map((g) => g.lines)).toEqual([
+      ['npm install "chalk@5.6.0" "express@^4.20.0"'],
+      ['npm pkg set "overrides[express][debug]=4.4.1"', "npm install"],
+    ]);
+    expect(plan.waiting).toEqual([]);
+    expect(plan.manual.map((m) => [m.name, !!m.malicious])).toEqual([["crossenv", true], ["a-nofix", false]]);
+    expect(plan.manual[0]!.reason).toContain("바로 제거");
+    expect(buildFixPlan([r("chalk", "5.6.1", { malicious: true, recommended: "5.6.0", via: root() })], { kevOnly: true }).fixable).toBe(1);
   });
 
   test("yarn v1: yarn upgrade (종류 유지), 하위는 resolutions 이름 단위 / berry: yarn up, 범위 안이면 yarn up -R", () => {
@@ -181,6 +271,7 @@ describe("고치는 명령어", () => {
       ],
       { kevOnly: false },
     );
+    expect(v1.groups[0]!.warn).toContain("워크스페이스");
     expect(joinLines(v1.groups)).toBe(['yarn upgrade "express@^4.20.0" "lodash@^4.18.0"', 'npm pkg set "resolutions[ms]=^2.0.1"', "yarn install"].join("\n"));
     const yb = (p: Partial<Placement>) => place({ ...p, pm: "yarn-berry" });
     const berry = buildFixPlan(
@@ -191,15 +282,20 @@ describe("고치는 명령어", () => {
       ],
       { kevOnly: false },
     );
-    expect(joinLines(berry.groups)).toBe(['yarn up "express@^4.20.0"', "yarn up -R ms", 'npm pkg set "resolutions[qs@npm:6.7.0]=^6.7.3"', "yarn install"].join("\n"));
+    expect(joinLines(berry.groups)).toBe(['yarn up "express@^4.20.0"', "yarn up -R ms", 'npm pkg set "resolutions[qs@6.7.0]=^6.7.3"', "yarn install"].join("\n"));
   });
 
   test("터미널별 형태: PowerShell 은 npm.cmd, cmd 는 \\ 경로와 && 한 줄", () => {
     const lines = ["cd apps/web", 'npm pkg set "overrides[qs@6.7.0]=^6.7.3"', "npm install", 'bun add "x@^1.0.1"'];
     expect(forShell(lines, "unix")).toEqual(lines);
-    expect(forShell(lines, "powershell")).toEqual(["cd apps/web", 'npm.cmd pkg set "overrides[qs@6.7.0]=^6.7.3"', "npm.cmd install", 'bun add "x@^1.0.1"']);
+    expect(forShell(lines, "powershell")).toEqual(["cd apps/web", 'npm.cmd pkg set \'"overrides[qs@6.7.0]=^6.7.3"\'', "npm.cmd install", 'bun add "x@^1.0.1"']);
+    expect(forShell(['npm install "x@^1.0.1" -w web'], "powershell")).toEqual(["npm.cmd install '\"x@^1.0.1\"' -w web"]);
     expect(forShell(lines, "cmd")).toEqual(['cd apps\\web && npm pkg set "overrides[qs@6.7.0]=^6.7.3" && npm install && bun add "x@^1.0.1"']);
     expect(forShell([], "cmd")).toEqual([]);
+    // cmd 는 한 줄이 8191자를 넘으면 잘리므로 나눈다
+    const long = forShell(Array.from({ length: 300 }, (_, i) => `npm pkg set "overrides[parent-${i}][child-package]=^1.0.0"`), "cmd");
+    expect(long.length).toBeGreaterThan(1);
+    expect(long.every((l) => l.length <= 8000)).toBe(true);
   });
 
   test("lock 파일 폴더로 이동하는 첫 줄", () => {

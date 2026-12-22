@@ -64,11 +64,20 @@ function folderNote(f: PackageFolder, all: PackageFolder[]): string | null {
   return "lock 파일이 없습니다. 이 폴더에서 npm install(또는 yarn·pnpm·bun install)로 lock 파일을 만들어 커밋하면 연결할 수 있습니다.";
 }
 
+/** 이미 저장한 레포의 프로젝트 */
+export interface SavedRepo {
+  id: string;
+  /** App 설치가 해제돼 동기화가 멈춤. 누르면 여는 대신 다시 잇는다 */
+  paused: boolean;
+  /** 묶여 있던 lock 파일 */
+  paths: string[];
+}
+
 interface Props {
   /** 프로젝트를 만들면 그 id 로 연다 */
   onCreated: (projectId: string) => void | Promise<void>;
-  /** 이미 저장한 레포 id → 프로젝트 id. 고르면 새로 만들지 않고 그 프로젝트를 연다 */
-  saved: Map<number, string>;
+  /** 이미 저장한 레포 id → 프로젝트. 고르면 새로 만들지 않고 그 프로젝트를 연다 */
+  saved: Map<number, SavedRepo>;
   onOpen: (projectId: string) => void | Promise<void>;
   disabled?: boolean;
 }
@@ -151,7 +160,8 @@ export function GitHubConnect({ onCreated, saved, onOpen, disabled }: Props) {
     return (repos ?? []).filter((r) => !n || r.fullName.toLowerCase().includes(n)).slice(0, 50);
   }, [repos, q]);
 
-  const choose = async (r: GithubRepo) => {
+  /** 묶을 파일 고르기를 연다. 파일 목록을 읽지 못하면 false */
+  const choose = async (r: GithubRepo): Promise<boolean> => {
     setPicked(r);
     setFound(null);
     setPaths([]);
@@ -163,11 +173,41 @@ export function GitHubConnect({ onCreated, saved, onOpen, disabled }: Props) {
       setFound({ folders: lf.folders, truncated: lf.truncated });
       // 점검할 수 있는 lock 을 모두 고른 채로 시작한다 (테스트·예시 폴더 것은 빼 둔다)
       setPaths(lf.folders.flatMap((f) => f.files).filter((x) => x.suggested).map((x) => x.path));
+      return true;
     } catch (e) {
       setError(msg(e));
+      return false;
     } finally {
       setBusy(null);
     }
+  };
+
+  /** 동기화가 멈춘 레포: 묶여 있던 파일로 다시 가져온다 (서버가 같은 프로젝트를 이어 쓴다). 안 되면 파일을 다시 고르게 한다 */
+  const relink = async (r: GithubRepo, s: SavedRepo) => {
+    if (s.paths.length === 0) {
+      await choose(r);
+      return;
+    }
+    setError(null);
+    setBusy("다시 연결해 점검하는 중");
+    let id: string;
+    try {
+      id = (await api.createFromRepo({ installationId: r.installationId, repoId: r.id, paths: s.paths })).project.id;
+    } catch (e) {
+      // choose 가 오류를 지우므로 그 뒤에 이유를 다시 보여 준다
+      if (await choose(r)) setError(`묶여 있던 파일로 다시 연결하지 못했습니다. 아래에서 파일을 다시 고르세요. (${msg(e)})`);
+      return;
+    } finally {
+      setBusy(null);
+    }
+    setQ("");
+    await onCreated(id);
+  };
+
+  const pick = (r: GithubRepo) => {
+    const s = saved.get(r.id);
+    if (!s) return choose(r);
+    return s.paused ? relink(r, s) : onOpen(s.id);
   };
 
   const toggle = (p: string, on: boolean) => setPaths((cur) => (on ? [...new Set([...cur, p])] : cur.filter((x) => x !== p)));
@@ -236,9 +276,9 @@ export function GitHubConnect({ onCreated, saved, onOpen, disabled }: Props) {
             {repos?.length === 0 && <li className="mut">App 에 허용한 레포가 없습니다. 아래 “레포 추가”에서 고르세요.</li>}
             {shown.map((r) => (
               <li key={`${r.installationId}/${r.id}`}>
-                <button type="button" disabled={off} onClick={() => (saved.has(r.id) ? onOpen(saved.get(r.id)!) : choose(r))}>
+                <button type="button" disabled={off} onClick={() => pick(r)}>
                   <span>{r.fullName}</span>
-                  {saved.has(r.id) && <span className="tag t-manual">저장됨</span>}
+                  {saved.has(r.id) && <span className="tag t-manual">{saved.get(r.id)!.paused ? "멈춤 · 눌러서 다시 연결" : "저장됨"}</span>}
                   {r.private && <span className="tag t-manual">비공개</span>}
                 </button>
               </li>
@@ -263,8 +303,13 @@ export function GitHubConnect({ onCreated, saved, onOpen, disabled }: Props) {
             <p className="gh-err">이 레포의 {picked.defaultBranch} 브랜치에서 package.json 이나 lock 파일을 찾지 못했습니다.</p>
           )}
           {found && found.folders.length > 0 && <LockFileChecklist folders={found.folders} truncated={found.truncated} paths={paths} onToggle={toggle} />}
-          <label htmlFor={`${ids}-name`}>프로젝트 이름</label>
-          <input id={`${ids}-name`} value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
+          {/* 이미 저장한 레포는 프로젝트 이름을 그대로 쓴다 */}
+          {!saved.has(picked.id) && (
+            <>
+              <label htmlFor={`${ids}-name`}>프로젝트 이름</label>
+              <input id={`${ids}-name`} value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
+            </>
+          )}
           <div className="row">
             <button className="btn" disabled={off || paths.length === 0}>
               {paths.length > 1 ? `${paths.length}개 묶어 저장` : "가져와 저장"}
@@ -383,7 +428,7 @@ export function RepoLinkPanel({
         </p>
         <p className="mut gh-small">
           {paused
-            ? "동기화를 멈췄습니다."
+            ? "동기화를 멈췄습니다. 다시 이으려면 GitHub App 을 다시 설치한 뒤 왼쪽 “GitHub 레포에서 가져오기” 목록에서 이 레포를 누르세요. 프로젝트 이름과 메일 알림 설정은 그대로 남습니다."
             : `push 하면 자동으로 다시 점검합니다. 마지막 확인: ${repo.syncedAt ? new Date(repo.syncedAt).toLocaleString("ko-KR") : "아직 없음"}`}
         </p>
         {repo.error && (

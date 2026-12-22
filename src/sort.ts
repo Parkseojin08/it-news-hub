@@ -2,15 +2,16 @@ import semver from "semver";
 import type { PackageResult } from "./types";
 
 /**
- * 표시 순서 (명세 3-8): 실제 공격 중 → 심각도 높은 순 → deprecated → 나머지.
+ * 표시 순서 (명세 3-8): 악성 패키지 → 실제 공격 중 → 심각도 높은 순 → deprecated → 나머지.
  * "나머지" 안에서는 확인 실패를 먼저 두어 놓치지 않게 한다. 같은 순위는 이름·버전 순.
  */
 function rank(p: PackageResult): number {
-  if (p.activelyExploited) return 0;
-  if (p.vulns.length > 0) return 1;
-  if (p.deprecated) return 2;
-  if (p.state === "failed") return 3;
-  return 4;
+  if (p.malicious) return 0; // 점수가 없는 경우가 많아 따로 올린다
+  if (p.activelyExploited) return 1;
+  if (p.vulns.length > 0) return 2;
+  if (p.deprecated) return 3;
+  if (p.state === "failed") return 4;
+  return 5;
 }
 
 export function sortResults(list: PackageResult[]): PackageResult[] {

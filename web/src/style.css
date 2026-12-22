@@ -92,15 +92,19 @@ input[type="search"]:focus, input:not([type]):focus { border-color: var(--ink); 
 /* 요약 */
 .sum { margin: 36px 0 28px; padding: clamp(20px, 3vw, 36px); background: var(--soft); }
 .figs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; margin: 24px 0 20px; }
-@media (max-width: 640px) { .figs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.figs:has(.f-mal) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 640px) { .figs, .figs:has(.f-mal) { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .fig { border-top: 2px solid var(--ink); padding-top: 10px; }
 .fig dt { font-size: 14px; color: var(--mut); }
 .fig dd { margin: 2px 0 0; font-size: clamp(32px, 4vw, 48px); font-weight: 600; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .fig.f-kev.has { border-top-color: var(--yel); border-top-width: 6px; }
 .fig.f-kev.has dd { box-shadow: inset 0 -0.32em 0 var(--yel); display: inline-block; }
+.fig.f-mal.has { border-top-color: var(--bad); border-top-width: 6px; }
+.fig.f-mal.has dd { color: var(--bad); }
 .fig.f-ok dd { color: var(--mut); }
 .ratio { display: flex; height: 14px; gap: 2px; background: var(--bg); }
 .seg { transform-origin: left; }
+.s-mal { background: var(--bad); }
 .s-kev { background: var(--yel); }
 .s-vuln { background: var(--ink); }
 .s-dep { background: repeating-linear-gradient(135deg, var(--ink) 0 2px, transparent 2px 6px); }
@@ -149,6 +153,8 @@ input[type="search"]:focus, input:not([type]):focus { border-color: var(--ink); 
 .fix-g.folded { padding-top: 8px; padding-bottom: 8px; }
 .fold-body { margin-top: 6px; }
 .fix-node { margin: 0 0 10px; padding-left: 10px; border-left: 3px solid var(--ink); font-size: 14px; }
+.fix-edit { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; justify-content: space-between; margin-bottom: 8px; }
+.fix-edit p { margin: 0; flex: 1 1 320px; max-width: 70ch; }
 .fix-count { font-size: 14px; font-weight: 500; margin-left: 4px; }
 /* 터미널 종류 */
 .seg { display: inline-flex; border: 1.5px solid var(--line); }
@@ -172,6 +178,7 @@ table.scan { width: 100%; border-collapse: collapse; font-size: 15px; }
 .scan th { text-align: left; font-weight: 500; font-size: 13px; color: var(--mut); padding: 10px 12px; border-bottom: 2px solid var(--ink); white-space: nowrap; }
 .scan td { padding: 12px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; word-break: keep-all; }
 .scan tr.r-kev td:first-child { box-shadow: inset 4px 0 0 var(--yel); }
+.scan tr.r-mal td:first-child { box-shadow: inset 4px 0 0 var(--bad); }
 .scan tr.r-vuln td:first-child { box-shadow: inset 4px 0 0 var(--ink); }
 .scan .num { font-variant-numeric: tabular-nums; font-weight: 600; }
 .pkg { display: flex; gap: 8px; align-items: baseline; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
@@ -198,6 +205,7 @@ button.pkg[aria-expanded="true"]::before { content: "−"; }
 
 .badge { display: inline-block; padding: 3px 9px; font-size: 13px; font-weight: 600; line-height: 1.3; white-space: nowrap; }
 .b-kev { background: var(--yel); color: var(--on-yel); }
+.b-mal { background: var(--bad); color: var(--bg); }
 .b-vuln { background: var(--ink); color: var(--bg); }
 .b-dep { border: 1.5px dashed var(--ink); padding: 1.5px 7.5px; }
 .b-fail { background: var(--plane); color: var(--ink); }
@@ -222,7 +230,8 @@ button.pkg[aria-expanded="true"]::before { content: "−"; }
   .stack td::before { content: attr(data-l); float: inline-start; width: 6.5em; margin-inline-start: -7em; color: var(--mut); font-size: 13px; }
   .stack td:first-child { padding-inline-start: 0; }
   .stack td:first-child::before { display: none; }
-  .scan tr.r-kev, .scan tr.r-vuln { padding-left: 10px; }
+  .scan tr.r-mal, .scan tr.r-kev, .scan tr.r-vuln { padding-left: 10px; }
+  .scan tr.r-mal { box-shadow: inset 4px 0 0 var(--bad); }
   .scan tr.r-kev { box-shadow: inset 4px 0 0 var(--yel); }
   .scan tr.r-vuln { box-shadow: inset 4px 0 0 var(--ink); }
   .scan tr td:first-child { box-shadow: none !important; }

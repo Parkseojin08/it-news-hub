@@ -4,11 +4,11 @@ import { isAfter, sortAtOf, typeRank, type FeedCursor } from "./repo";
 import type {
   GithubInstallationRow,
   Project,
-  LockFileState,
   ProjectRepoInput,
   ReportRecord,
   ReportState,
   Repo,
+  RepoSyncRecord,
   SourceStatus,
   StoredCheckResult,
   StoredFeedItem,
@@ -150,6 +150,10 @@ export class MemoryRepo implements Repo {
     this.writes.push("setProjectRepo");
     const p = this.projects.get(projectId);
     if (!p) return;
+    // 0008 의 유일 인덱스(user_id, repo_id)와 같게
+    if (link && [...this.projects.values()].some((o) => o.id !== p.id && o.userId === p.userId && o.repo?.repoId === link.repoId)) {
+      throw Object.assign(new Error("duplicate key value violates unique constraint"), { code: "23505" });
+    }
     p.repo = link
       ? {
           installationId: link.installationId,
@@ -162,10 +166,18 @@ export class MemoryRepo implements Repo {
         }
       : null;
   }
-  async recordRepoSync(projectId: string, r: { at: string; error: string | null; files?: LockFileState[] }) {
+  async recordRepoSync(projectId: string, r: RepoSyncRecord) {
     this.writes.push("recordRepoSync");
     const p = this.projects.get(projectId);
-    if (p?.repo) p.repo = { ...p.repo, files: r.files ? r.files.map((f) => ({ ...f })) : p.repo.files, syncedAt: r.at, error: r.error };
+    if (!p?.repo) return;
+    p.repo = {
+      ...p.repo,
+      files: r.files ? r.files.map((f) => ({ ...f })) : p.repo.files,
+      branch: r.branch ?? p.repo.branch,
+      fullName: r.fullName ?? p.repo.fullName,
+      syncedAt: r.at,
+      error: r.error,
+    };
   }
   async listLinkedProjects(q: { limit: number; installationId?: number; repoId?: number }) {
     return [...this.projects.values()]

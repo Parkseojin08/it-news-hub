@@ -13,6 +13,8 @@ interface Props {
 /** 권장 버전과 덧붙이는 설명 (좁은 표에서는 설명이 아랫줄로 간다) */
 function recommendText(r: PackageResult): { text: string; note?: string } {
   if (r.state === "failed") return { text: "-" };
+  if (r.malicious && r.recommendedKind === "no_fix") return { text: "제거", note: "안전한 버전 없음" };
+  if (r.malicious && r.recommended && r.recommended.localeCompare(r.version, "en", { numeric: true }) < 0) return { text: r.recommended, note: "안전한 이전 버전" };
   switch (r.recommendedKind) {
     case "fix_same_major":
       return { text: r.recommended! };
@@ -157,6 +159,7 @@ function Detail({ r }: { r: PackageResult }) {
             <a href={v.url} target="_blank" rel="noreferrer">
               {v.id}
             </a>
+            {v.malicious && <span className="badge b-mal">악성</span>}
             {v.activelyExploited && <span className="badge b-kev">KEV</span>}
             <span className="mut">{v.aliases.join(", ")}</span>
           </header>

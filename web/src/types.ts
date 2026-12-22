@@ -2,6 +2,8 @@
 export interface Placement {
   direct: { workspace: string; kind: "prod" | "dev" | "optional" | "peer" }[];
   parents: string[];
+  /** 상위 패키지가 5개 이상일 때 빠진 것이 없다는 표시 (없으면 5개에서 잘린 예전 기록일 수 있다) */
+  parentsAll?: boolean;
   ranges: string[];
   /** 이 설치본에 닿는 직접 의존성 이름 */
   roots: string[];
@@ -26,6 +28,7 @@ export interface Vuln {
   severityLabel: string | null;
   fixedVersions: string[];
   activelyExploited: boolean;
+  malicious?: boolean;
   url: string;
 }
 export interface PackageResult {
@@ -35,6 +38,8 @@ export interface PackageResult {
   failureReasons: string[];
   vulns: Vuln[];
   activelyExploited: boolean;
+  /** 악성 코드가 들어간 배포판 */
+  malicious?: boolean;
   maxScore: number | null;
   deprecated: string | null;
   latest: string | null;

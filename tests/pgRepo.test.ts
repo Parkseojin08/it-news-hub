@@ -7,7 +7,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import postgres from "postgres";
+import { MemoryRepo } from "../src/db/memoryRepo";
 import { PgRepo } from "../src/db/pgRepo";
+import type { Repo } from "../src/db/repo";
 import type { FeedItem } from "../src/types";
 
 const PORT = 40000 + Math.floor(Math.random() * 20000);
@@ -26,6 +28,7 @@ beforeAll(async () => {
   await db.exec(readFileSync(join(import.meta.dir, "..", "migrations", "0005_github_repos.sql"), "utf8"));
   await db.exec(readFileSync(join(import.meta.dir, "..", "migrations", "0006_repo_lock_files.sql"), "utf8"));
   await db.exec(readFileSync(join(import.meta.dir, "..", "migrations", "0007_advisory_cwes.sql"), "utf8"));
+  await db.exec(readFileSync(join(import.meta.dir, "..", "migrations", "0008_projects_user_repo_unique.sql"), "utf8"));
   server = new PGLiteSocketServer({ db, port: PORT, host: "127.0.0.1" });
   await server.start();
   repo = new PgRepo(`postgres://postgres:postgres@127.0.0.1:${PORT}/postgres`, { max: 1 });
@@ -209,6 +212,11 @@ describe("PgRepo (실제 PostgreSQL)", () => {
     await repo.recordRepoSync(p.id, { at: "2026-12-21T01:00:00.000Z", error: "boom" });
     const got = (await repo.getProject(p.id))!;
     expect(got.repo).toEqual({ installationId: 7, repoId: 100, fullName: "me/app", branch: "main", files, syncedAt: "2026-12-21T01:00:00.000Z", error: "boom" });
+    // 기본 브랜치·레포 이름은 줄 때만 바뀐다
+    await repo.recordRepoSync(p.id, { at: "2026-12-21T02:00:00.000Z", error: null, branch: "develop" });
+    expect((await repo.getProject(p.id))!.repo).toMatchObject({ branch: "develop", fullName: "me/app", files, error: null });
+    await repo.recordRepoSync(p.id, { at: "2026-12-21T03:00:00.000Z", error: null, fullName: "me/renamed" });
+    expect((await repo.getProject(p.id))!.repo).toMatchObject({ branch: "develop", fullName: "me/renamed" });
     expect((await repo.listLinkedProjects({ limit: 5, installationId: 7, repoId: 100 })).map((x) => x.id)).toEqual([p.id]);
     expect(await repo.listLinkedProjects({ limit: 5, repoId: 101 })).toEqual([]);
 
@@ -219,4 +227,46 @@ describe("PgRepo (실제 PostgreSQL)", () => {
     await repo.setProjectRepo(p.id, null);
     expect((await repo.getProject(p.id))!.repo).toBeNull();
   });
+
+  test("0009: 연결된 프로젝트의 파일 sha 만 비우고, 멈춘 연결과 나머지 값은 그대로 둔다", async () => {
+    const files = [
+      { path: "bun.lock", format: "bun" as const, sha: "s1", packages: 50, error: null, manifest: true },
+      { path: "web/bun.lock", format: "bun" as const, sha: "s2", packages: 223, error: null, manifest: null },
+    ];
+    const userId = "55555555-5555-5555-5555-555555555555";
+    const [live, paused] = [await repo.createProject({ userId, name: "live", notifyEmail: null }), await repo.createProject({ userId, name: "paused", notifyEmail: null })];
+    for (const [p, installationId, repoId] of [[live, 71, 601], [paused, 72, 602]] as const) {
+      await repo.setProjectRepo(p.id, { installationId, repoId, fullName: "me/x", branch: "main", paths: files.map((f) => f.path) });
+      await repo.recordRepoSync(p.id, { at: "2026-12-22T00:00:00.000Z", error: null, files });
+    }
+    await repo.removeGithubInstallation(72, "해제됨");
+    const sql = (repo as unknown as { sql: { unsafe(q: string): Promise<unknown> } }).sql;
+    await sql.unsafe(readFileSync(join(import.meta.dir, "..", "migrations", "0009_resync_placements.sql"), "utf8"));
+    expect((await repo.getProject(live.id))!.repo!.files).toEqual(files.map((f) => ({ ...f, sha: null })));
+    expect((await repo.getProject(paused.id))!.repo!.files).toEqual(files);
+    for (const p of [live, paused]) await repo.deleteProject(p.id);
+  });
+
+  // 메모리 저장소도 같은 규칙이어야 앱 테스트가 운영과 같다
+  for (const kind of ["PgRepo", "MemoryRepo"] as const) {
+    test(`한 회원이 같은 레포를 두 프로젝트에 연결할 수 없다 (${kind})`, async () => {
+      const r: Repo = kind === "PgRepo" ? repo : new MemoryRepo();
+      const [u1, u2] = ["33333333-3333-3333-3333-333333333333", "44444444-4444-4444-4444-444444444444"];
+      const link = (repoId: number, paths = ["bun.lock"]) => ({ installationId: 7, repoId, fullName: "me/app", branch: "main", paths });
+      const make = (userId: string) => r.createProject({ userId, name: "p", notifyEmail: null });
+      const [a, b, other] = [await make(u1), await make(u1), await make(u2)];
+      await r.setProjectRepo(a.id, link(500));
+      const err = await r.setProjectRepo(b.id, link(500)).then(() => null, (e) => e);
+      expect(err?.code).toBe("23505");
+      expect((await r.getProject(b.id))!.repo).toBeNull();
+      await r.setProjectRepo(a.id, link(500, ["web/bun.lock"])); // 자기 자신은 다시 연결할 수 있다
+      await r.setProjectRepo(b.id, link(501)); // 다른 레포
+      await r.setProjectRepo(other.id, link(500)); // 다른 회원
+      // 연결을 끊으면 다른 프로젝트가 쓸 수 있고, 연결 없는 프로젝트는 몇 개든 된다
+      await r.setProjectRepo(a.id, null);
+      await r.setProjectRepo(b.id, link(500));
+      expect((await r.getProject(b.id))!.repo!.repoId).toBe(500);
+      for (const p of [a, b, other]) await r.deleteProject(p.id);
+    });
+  }
 });

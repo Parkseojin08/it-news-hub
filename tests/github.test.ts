@@ -3,6 +3,7 @@ import { createHmac, createVerify, generateKeyPairSync } from "node:crypto";
 import { createApp } from "../src/app";
 import { MemoryRepo } from "../src/db/memoryRepo";
 import { GitHubApp, groupPackageFiles, isLockPath, verifyWebhookSignature } from "../src/github";
+import { MAX_PACKAGES } from "../src/lockfile";
 import { fakeVuln, json, mockFetch, npmDoc, npmRoute, osvRoute, type Route } from "./helpers";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -31,6 +32,14 @@ function fakeGithub() {
   const state = {
     manifests: ["package.json", "client/package.json", "server/package.json"],
     truncated: false,
+    /** 잘린 목록에서 빠지는 경로 (truncated 일 때만. 직접 조회하면 나온다) */
+    hidden: [] as string[],
+    /** 직접 조회가 500 으로 실패하는 경로 */
+    failing: [] as string[],
+    /** 경로로 직접 조회한 기록 */
+    lookups: [] as string[],
+    defaultBranch: "main",
+    fullName: "me/app",
     files: {
       "package-lock.json": { text: lockText({ a: "1.0.0" }), sha: "s1" },
       "client/yarn.lock": { text: yarnText({ a: "1.0.0", b: "2.0.0" }), sha: "y1" },
@@ -62,22 +71,31 @@ function fakeGithub() {
     }
     if (method === "POST" && path.startsWith("/app/installations/")) return json({ message: "Not Found" }, 404);
     if (auth !== "Bearer ghs_inst") return json({}, 401);
-    if (path.startsWith("/installation/repositories")) return json({ repositories: [{ id: 100, full_name: "me/app", private: true, default_branch: "main" }] });
-    if (path === "/repositories/100") return json({ id: 100, full_name: "me/app", private: true, default_branch: "main" });
-    if (path.startsWith("/repositories/100/git/trees/main")) {
-      return json({
-        truncated: state.truncated,
-        tree: [
-          ...Object.entries(state.files).map(([p, f]) => ({ path: p, type: "blob", sha: f.sha, size: f.text.length })),
-          ...state.manifests.map((p, i) => ({ path: p, type: "blob", sha: `m${i}`, size: 10 })),
-          { path: "node_modules/x/package-lock.json", type: "blob", sha: "n1", size: 10 },
-          { path: "README.md", type: "blob", sha: "r1", size: 10 },
-        ],
-      });
+    const info = { id: 100, full_name: state.fullName, private: true, default_branch: state.defaultBranch };
+    if (path.startsWith("/installation/repositories")) return json({ repositories: [info] });
+    if (path === "/repositories/100") return json(info);
+    const blobs = [
+      ...Object.entries(state.files).map(([p, f]) => ({ path: p, type: "blob", sha: f.sha, size: f.text.length })),
+      ...state.manifests.map((p, i) => ({ path: p, type: "blob", sha: `m${i}`, size: 10 })),
+      { path: "node_modules/x/package-lock.json", type: "blob", sha: "n1", size: 10 },
+      { path: "README.md", type: "blob", sha: "r1", size: 10 },
+    ];
+    // 기본 브랜치가 아닌 이름으로 물으면 404 (예전 브랜치가 지워진 레포)
+    const tree = `/repositories/100/git/trees/${state.defaultBranch}`;
+    if (path === `${tree}?recursive=1`) {
+      return json({ truncated: state.truncated, tree: state.truncated ? blobs.filter((b) => !state.hidden.includes(b.path)) : blobs });
     }
-    const contents = /^\/repositories\/100\/contents\/(.+)\?ref=main$/.exec(path);
-    if (contents && accept === "application/vnd.github.raw+json") {
-      const f = state.files[decodeURIComponent(contents[1]!)];
+    if (path === tree) return json({ truncated: false, tree: [...blobs.filter((b) => !b.path.includes("/")), { path: "client", type: "tree", sha: "d1" }] });
+    const [file, ref] = path.startsWith("/repositories/100/contents/") ? path.slice("/repositories/100/contents/".length).split("?ref=") : [];
+    if (file && ref === state.defaultBranch && accept === "application/vnd.github.object+json") {
+      const p = decodeURIComponent(file);
+      state.lookups.push(p);
+      if (state.failing.includes(p)) return json({ message: "Server Error" }, 500);
+      const b = blobs.find((x) => x.path === p);
+      return b ? json({ type: "file", path: p, sha: b.sha, size: b.size, content: "" }) : json({ message: "Not Found" }, 404);
+    }
+    if (file && ref === state.defaultBranch && accept === "application/vnd.github.raw+json") {
+      const f = state.files[decodeURIComponent(file)];
       if (!f) return json({ message: "Not Found" }, 404);
       state.rawReads++;
       return new Response(f.text, { status: 200 });
@@ -315,7 +333,7 @@ describe("레포 하나 = 프로젝트 하나, 그 안의 lock 파일 여러 개
     expect((await s.repo.getProject(p.id))!.repo!.files.map((f) => f.sha)).toEqual(["y2", "s2"]);
   });
 
-  test("lock 옆에 package.json 이 있는지 남긴다: lock 이 그대로여도 따라가고, 목록이 잘렸으면 없다고 하지 않는다", async () => {
+  test("lock 옆에 package.json 이 있는지 남긴다: lock 이 그대로여도 따라가고, 확인하지 못했으면 없다고 하지 않는다", async () => {
     const s = setup();
     const p = await linkAndCreate(s);
     const manifests = async () => Object.fromEntries((await s.repo.getProject(p.id))!.repo!.files.map((f) => [f.path, f.manifest]));
@@ -327,9 +345,14 @@ describe("레포 하나 = 프로젝트 하나, 그 안의 lock 파일 여러 개
     expect(await manifests()).toEqual({ "client/yarn.lock": false, "package-lock.json": true });
     expect(s.gh.state.rawReads).toBe(reads); // lock 내용은 다시 받지 않는다
 
+    // 목록이 잘렸으면 직접 조회한다. 그 조회가 실패하면 모름(null), 404 면 없음(false)
     s.gh.state.truncated = true;
+    s.gh.state.failing = ["client/package.json"];
     await collect(s);
     expect(await manifests()).toEqual({ "client/yarn.lock": null, "package-lock.json": true });
+    s.gh.state.failing = [];
+    await collect(s);
+    expect(await manifests()).toEqual({ "client/yarn.lock": false, "package-lock.json": true });
 
     // 이 칸이 없던 예전 기록도 다음 확인 때 채워진다
     const old = (await s.repo.getProject(p.id))!.repo!.files.map(({ manifest: _m, ...f }) => f);
@@ -383,6 +406,157 @@ describe("레포 하나 = 프로젝트 하나, 그 안의 lock 파일 여러 개
     const un = (await (await s.app.fetch(call("DELETE", `/api/projects/${p.id}/repo`))).json()) as any;
     expect(un.project.repo).toBeNull();
     expect((await s.app.fetch(call("POST", `/api/projects/${p.id}/sync`))).status).toBe(400);
+  });
+});
+
+describe("레포가 바뀌었거나 클 때", () => {
+  test("B-15: 기본 브랜치와 레포 이름이 바뀌면 따라가고 연결에도 기록한다", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    s.gh.state.defaultBranch = "develop";
+    s.gh.state.fullName = "me/app-renamed";
+    const reads = s.gh.state.rawReads;
+    // 내용이 같으면 다시 점검하지 않지만 브랜치·이름은 고친다
+    expect(await collect(s)).toEqual({ checked: 1, updated: 0, failed: 0 });
+    expect(s.gh.state.rawReads).toBe(reads);
+    expect((await s.repo.getProject(p.id))!.repo).toMatchObject({ branch: "develop", fullName: "me/app-renamed", error: null });
+
+    // 새 브랜치의 내용을 읽는다
+    s.gh.state.files["package-lock.json"] = { text: lockText({ a: "1.0.1" }), sha: "s2" };
+    expect(await collect(s)).toEqual({ checked: 1, updated: 1, failed: 0 });
+    expect((await rowsOf(s, p.id)).map((r) => r[0])).toContain("a@1.0.1");
+  });
+
+  test("B-15: 연결에 예전 브랜치가 남아 있어도 웹훅이 알려 준 기본 브랜치의 push 를 받는다", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    s.gh.state.defaultBranch = "develop";
+    s.gh.state.files["client/yarn.lock"] = { text: yarnText({ a: "1.0.1", b: "2.0.0" }), sha: "y2" };
+    const push = async (ref: string) => {
+      const r = await s.app.fetch(
+        signed("push", { ref, installation: { id: 7 }, repository: { id: 100, default_branch: "develop" }, commits: [{ modified: ["client/yarn.lock"] }] }),
+      );
+      return ((await r.json()) as any).queued;
+    };
+    expect(await push("refs/heads/main")).toBe(0);
+    expect(await push("refs/heads/develop")).toBe(1);
+    await Promise.all(s.tasks);
+    const repo = (await s.repo.getProject(p.id))!.repo!;
+    expect([repo.branch, repo.files.find((f) => f.path === "client/yarn.lock")!.sha]).toEqual(["develop", "y2"]);
+  });
+
+  test("B-18: 파일마다는 상한 안이어도 합쳐서 넘으면 저장하지 않고, 지난 결과를 두고 다음에 다시 확인한다", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    const before = await rowsOf(s, p.id);
+    const many = (prefix: string, n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${prefix}${i}`, "1.0.0"]));
+    const half = MAX_PACKAGES / 2 + 1;
+    s.gh.state.files["package-lock.json"] = { text: lockText(many("x", half)), sha: "s2" };
+    s.gh.state.files["client/yarn.lock"] = { text: yarnText(many("y", half)), sha: "y2" };
+    expect(await collect(s)).toEqual({ checked: 1, updated: 0, failed: 1 });
+    const repo = (await s.repo.getProject(p.id))!.repo!;
+    expect(repo.error).toContain(`${half * 2}개`);
+    expect(repo.error).toContain(`${MAX_PACKAGES}개`);
+    expect(repo.files.map((f) => [f.sha, f.packages])).toEqual([[null, half], [null, half]]);
+    expect(await rowsOf(s, p.id)).toEqual(before);
+
+    // 파일이 그대로여도 "바뀌지 않음" 으로 오류를 지우지 않는다. 줄어들면 정상으로 돌아온다
+    expect(await collect(s)).toEqual({ checked: 1, updated: 0, failed: 1 });
+    s.gh.state.files["package-lock.json"] = { text: lockText({ a: "1.0.1" }), sha: "s3" };
+    s.gh.state.files["client/yarn.lock"] = { text: yarnText({ b: "2.0.0" }), sha: "y3" };
+    expect(await collect(s)).toEqual({ checked: 1, updated: 1, failed: 0 });
+    expect((await s.repo.getProject(p.id))!.repo!.error).toBeNull();
+  });
+
+  test("B-19: 목록이 잘려 lock 파일이 빠져도 경로로 직접 조회한다", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    s.gh.state.truncated = true;
+    s.gh.state.hidden = ["client/yarn.lock", "client/package.json", "package-lock.json", "package.json"];
+    // 바뀌지 않았으면 그대로. 루트 파일은 루트 목록에서 찾으므로 따로 조회하지 않는다
+    expect(await collect(s)).toEqual({ checked: 1, updated: 0, failed: 0 });
+    expect(s.gh.state.lookups.sort()).toEqual(["client/package.json", "client/yarn.lock"]);
+    // 바뀌었으면 내용까지 읽는다
+    s.gh.state.files["client/yarn.lock"] = { text: yarnText({ a: "1.0.1", b: "2.0.0" }), sha: "y2" };
+    expect(await collect(s)).toEqual({ checked: 1, updated: 1, failed: 0 });
+    const repo = (await s.repo.getProject(p.id))!.repo!;
+    expect(repo.files.map((f) => [f.path, f.sha, f.error, f.manifest])).toEqual([
+      ["client/yarn.lock", "y2", null, true],
+      ["package-lock.json", "s1", null, true],
+    ]);
+
+    // 직접 조회가 실패하면 전체를 오류로 두고 지난 결과를 지킨다
+    const before = await rowsOf(s, p.id);
+    s.gh.state.failing = ["client/yarn.lock"];
+    expect(await collect(s)).toEqual({ checked: 1, updated: 0, failed: 1 });
+    expect(await rowsOf(s, p.id)).toEqual(before);
+    // 정말 지워졌으면 그 파일만 오류
+    s.gh.state.failing = [];
+    delete s.gh.state.files["client/yarn.lock"];
+    await collect(s);
+    expect((await s.repo.getProject(p.id))!.repo!.files.find((f) => f.path === "client/yarn.lock")!.error).toContain("찾지 못했습니다");
+  });
+
+  test("B-19: 잘린 목록에서도 루트의 패키지 파일은 고를 수 있다", async () => {
+    const s = setup();
+    await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));
+    s.gh.state.truncated = true;
+    s.gh.state.hidden = ["package-lock.json", "package.json"];
+    const lf = (await (await s.app.fetch(call("GET", "/api/github/lockfiles?installationId=7&repoId=100"))).json()) as any;
+    expect(lf.truncated).toBe(true);
+    expect(lf.folders[0].files.map((f: any) => f.name)).toEqual(["package-lock.json", "package.json"]);
+  });
+});
+
+describe("레포 연결 지키기", () => {
+  test("B-14: 레포와 연결된 프로젝트에는 lock 파일을 직접 올릴 수 없다. 연결을 끊으면 된다", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    const before = await rowsOf(s, p.id);
+    const upload = () => s.app.fetch(call("PUT", `/api/projects/${p.id}/lockfile`, { content: lockText({ b: "2.0.0" }) }));
+    const no = await upload();
+    expect(no.status).toBe(409);
+    expect(((await no.json()) as any).error).toContain("연결을 끊어");
+    // App 설치가 해제돼 멈춘 연결도 마찬가지
+    await s.repo.removeGithubInstallation(7, "해제됨");
+    expect((await upload()).status).toBe(409);
+    expect(await rowsOf(s, p.id)).toEqual(before);
+
+    await s.app.fetch(call("DELETE", `/api/projects/${p.id}/repo`));
+    expect((await upload()).status).toBe(200);
+    expect((await rowsOf(s, p.id)).map((r) => r[0])).toEqual(["b@2.0.0"]);
+  });
+
+  test("B-08: 설치를 해제했다가 다시 연결해 같은 레포를 가져오면 그 프로젝트를 잇는다 (이름·알림 메일 그대로)", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    await s.repo.updateProject(p.id, { name: "내 이름", notifyEmail: "other@example.com" });
+    await s.app.fetch(signed("installation", { action: "deleted", installation: { id: 7 } }));
+    expect((await s.repo.getProject(p.id))!.repo!.installationId).toBeNull();
+
+    const again = () => s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, paths: ["package-lock.json"], name: "새 이름" }));
+    expect((await again()).status).toBe(403); // 설치를 다시 확인하기 전
+    await s.app.fetch(call("POST", "/api/github/link", { code: "good" }));
+    const r = await again();
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as any).project.id).toBe(p.id);
+    const all = await s.repo.listProjects(USER);
+    expect(all.length).toBe(1);
+    expect(all[0]).toMatchObject({ id: p.id, name: "내 이름", notifyEmail: "other@example.com", repo: { installationId: 7, error: null } });
+    expect(await collect(s)).toEqual({ checked: 1, updated: 0, failed: 0 });
+  });
+
+  test("다른 인스턴스가 같은 레포를 먼저 저장했으면 422 로 답하고 빈 프로젝트를 남기지 않는다", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    // 목록을 읽은 뒤에 저장된 것처럼: 이미 있는 프로젝트가 목록에 보이지 않는다
+    const list = s.repo.listProjects.bind(s.repo);
+    s.repo.listProjects = async () => [];
+    const r = await s.app.fetch(call("POST", "/api/projects/from-repo", { installationId: 7, repoId: 100, paths: ["package-lock.json"] }));
+    s.repo.listProjects = list;
+    expect(r.status).toBe(422);
+    expect(((await r.json()) as any).error).toContain("이미 저장한 레포");
+    expect((await s.repo.listProjects(USER)).map((x) => x.id)).toEqual([p.id]);
   });
 });
 

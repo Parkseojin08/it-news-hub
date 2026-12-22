@@ -1,6 +1,19 @@
 import semver from "semver";
 import type { Placement } from "./types";
 
+/** 상위 패키지 이름을 남기는 상한. 아주 흔한 패키지도 보통 수백 개를 넘지 않는다 */
+export const MAX_PARENTS = 500;
+/** 예전에는 상위 패키지를 5개까지만 남겼다. 5개 이상이면 잘리지 않았다는 표시를 함께 둔다 */
+const OLD_PARENT_LIMIT = 5;
+
+/** 상위 패키지 목록과 "빠짐없음" 표시. npm·yarn 의 버전 강제는 상위 패키지마다 키를 만들어서 하나라도 빠지면 취약한 버전이 남는다 */
+export function parentList(all: Iterable<string>, complete = true): Pick<Placement, "parents" | "parentsAll"> {
+  const parents = [...new Set(all)].sort();
+  if (parents.length < OLD_PARENT_LIMIT) return { parents };
+  return complete && parents.length <= MAX_PARENTS ? { parents, parentsAll: true } : { parents: parents.slice(0, MAX_PARENTS) };
+}
+export const hasAllParents = (p: Placement) => p.parentsAll === true || p.parents.length < OLD_PARENT_LIMIT;
+
 /**
  * lockfileVersion 2·3 의 packages 맵에서 설치본마다 위치를 계산한다.
  * - 직접 의존성: 루트("")나 워크스페이스 원본 경로가 선언했고, Node 해석 규칙으로 그 설치본에 닿는 경우
@@ -80,7 +93,7 @@ export function buildPlacements(packages: Record<string, any>): Map<string, Plac
   for (const [path, p] of out) {
     const s = parentSets.get(path)!;
     p.roots = [...(rootsOf.get(path) ?? [])].sort().slice(0, 20);
-    p.parents = [...s.parents].sort().slice(0, 5);
+    Object.assign(p, parentList(s.parents));
     p.ranges = [...s.ranges].sort().slice(0, 50);
     p.direct.sort((a, b) => (a.workspace < b.workspace ? -1 : a.workspace > b.workspace ? 1 : 0));
   }
@@ -94,7 +107,7 @@ export function mergePlacement(a: Placement, b: Placement): Placement {
   direct.sort((x, y) => (x.workspace < y.workspace ? -1 : x.workspace > y.workspace ? 1 : 0));
   return {
     direct,
-    parents: [...new Set([...a.parents, ...b.parents])].sort().slice(0, 5),
+    ...parentList([...a.parents, ...b.parents], hasAllParents(a) && hasAllParents(b)),
     ranges: [...new Set([...a.ranges, ...b.ranges])].sort().slice(0, 50),
     roots: [...new Set([...a.roots, ...b.roots])].sort().slice(0, 20),
     devOnly: a.devOnly && b.devOnly,
@@ -198,7 +211,7 @@ export function placementsFromGraph(g: LockGraph, pm: NonNullable<Placement["pm"
   for (const id of g.nodes.keys()) {
     out.set(id, {
       direct: (direct.get(id) ?? []).sort((a, b) => (a.workspace < b.workspace ? -1 : a.workspace > b.workspace ? 1 : 0)),
-      parents: [...(parents.get(id) ?? [])].sort().slice(0, 5),
+      ...parentList(parents.get(id) ?? []),
       ranges: [...(ranges.get(id) ?? [])].sort().slice(0, 50),
       roots: [...(roots.get(id) ?? [])].sort().slice(0, 20),
       devOnly: false,

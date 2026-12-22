@@ -360,7 +360,13 @@ function ProjectsTab() {
           <GitHubConnect
             disabled={busy}
             // 같은 레포가 여럿이면 서버와 같이 먼저 만든 것
-            saved={new Map([...(list ?? [])].reverse().flatMap((p) => (p.repo ? [[p.repo.repoId, p.id] as const] : [])))}
+            saved={
+              new Map(
+                [...(list ?? [])]
+                  .reverse()
+                  .flatMap((p) => (p.repo ? [[p.repo.repoId, { id: p.id, paused: p.repo.installationId === null, paths: p.repo.files.map((f) => f.path) }] as const] : [])),
+              )
+            }
             onOpen={openProject}
             onCreated={async (id) => {
               await refresh();
@@ -435,16 +441,19 @@ function ProjectsTab() {
                   </form>
                 )}
                 <div className="row">
-                  <FileButton
-                    label="lock 파일 다시 올리기"
-                    disabled={busy}
-                    onFile={(f) =>
-                      run(async () => {
-                        await api.reupload(open.project.id, await f.text());
-                        await openProject(open.project.id);
-                      })
-                    }
-                  />
+                  {/* 레포와 연결된 프로젝트는 레포의 파일이 기준이라 직접 올리지 않는다 */}
+                  {!open.project.repo && (
+                    <FileButton
+                      label="lock 파일 다시 올리기"
+                      disabled={busy}
+                      onFile={(f) =>
+                        run(async () => {
+                          await api.reupload(open.project.id, await f.text());
+                          await openProject(open.project.id);
+                        })
+                      }
+                    />
+                  )}
                   <button
                     className="btn ghost"
                     disabled={busy}
@@ -506,7 +515,7 @@ function ProjectsTab() {
                         files.map((f) => {
                           const mine = all.filter((r) => r.sources?.includes(f.path));
                           if (!mine.some((r) => r.vulns.length > 0)) return null;
-                          return <FixCommands key={f.path} file={f.path} results={mine.map(forFile(f.path))} cwd={dirOf(f.path)} noManifest={f.manifest === false} />;
+                          return <FixCommands key={f.path} file={f.path} results={mine.map(forFile(f.path))} cwd={dirOf(f.path)} noManifest={f.manifest === false} linked />;
                         })
                       ) : (
                         <FixCommands
@@ -514,6 +523,7 @@ function ProjectsTab() {
                           file={cmdPath ?? undefined}
                           cwd={cmdPath ? dirOf(cmdPath) : undefined}
                           noManifest={files.find((f) => f.path === cmdPath)?.manifest === false}
+                          linked={!!repo}
                         />
                       )}
                       <Notify

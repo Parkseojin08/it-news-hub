@@ -139,6 +139,20 @@ export function fixedVersionsFor(vuln: OsvVulnRecord, pkgName: string): string[]
   return [...out];
 }
 
+/**
+ * 악성 코드가 들어간 배포판의 기록인지. OSV 의 악성 패키지 기록(MAL-)이거나 별칭에 그것이 있거나,
+ * GitHub 권고의 종류가 CWE-506(악성 코드 포함)이면 악성으로 본다. 이런 기록에는 심각도 점수가 없는 경우가 많다
+ */
+export function isMaliciousVuln(rec: OsvVulnRecord): boolean {
+  if ([rec.id, ...(rec.aliases ?? [])].some((id) => id.startsWith("MAL-"))) return true;
+  const ids = rec.database_specific?.cwe_ids;
+  if (Array.isArray(ids) && ids.includes("CWE-506")) return true;
+  return (rec.affected ?? []).some((a) => {
+    const cwes = a.database_specific?.cwes;
+    return Array.isArray(cwes) && cwes.some((c) => (c as { cweId?: string } | null)?.cweId === "CWE-506");
+  });
+}
+
 /** OSV 버전 비교용: "0" 은 가장 낮은 버전으로 본다 */
 function cmp(a: string, b: string): number {
   if (a === b) return 0;

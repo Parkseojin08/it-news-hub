@@ -9,8 +9,10 @@ export type ItemType = "advisory" | "news";
 export interface Placement {
   /** 루트나 워크스페이스가 직접 선언한 의존성이면 그 자리 (workspace "" = 루트) */
   direct: { workspace: string; kind: "prod" | "dev" | "optional" | "peer" }[];
-  /** 이 설치본을 쓰는 상위 패키지 이름 (화면 표시용, 최대 5개) */
+  /** 이 설치본을 쓰는 상위 패키지 이름 (최대 500개). 버전을 강제할 때 상위 패키지마다 키를 만든다 */
   parents: string[];
+  /** 상위 패키지가 5개 이상일 때 하나도 빠지지 않았다는 표시. 없으면 5개에서 잘린 예전 기록일 수 있다 */
+  parentsAll?: boolean;
   /** 상위 패키지들이 선언한 버전 범위 (중복 제거, 최대 50개) */
   ranges: string[];
   /** 이 설치본에 닿는 직접 의존성 이름 (자기가 직접 의존성이면 자기 포함, 최대 20개). 직접 의존성을 올리면 함께 바뀔 수 있다 */
@@ -80,6 +82,8 @@ export interface VulnSummary {
   /** 이 패키지에 대한 수정 버전들 */
   fixedVersions: string[];
   activelyExploited: boolean;
+  /** 악성 코드가 들어간 배포판 (OSV MAL- 기록이나 CWE-506). 아니면 없다 */
+  malicious?: boolean;
   url: string;
 }
 
@@ -106,6 +110,8 @@ export interface PackageResult {
   failureReasons: string[];
   vulns: VulnSummary[];
   activelyExploited: boolean;
+  /** 악성 배포판이면 true (아니면 없다) */
+  malicious?: boolean;
   maxScore: number | null;
   deprecated: string | null; // deprecated 메시지 (원문)
   latest: string | null;

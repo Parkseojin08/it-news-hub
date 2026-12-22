@@ -3,21 +3,25 @@ import type { PackageResult } from "./api";
 import { STATE_LABEL, stateOf, type StateKey } from "./lib";
 import { CountUp, useGrow } from "./motion";
 
-const ORDER: StateKey[] = ["kev", "vuln", "dep", "fail", "ok"];
+const ALL: StateKey[] = ["mal", "kev", "vuln", "dep", "fail", "ok"];
 
 interface Props {
   results: PackageResult[];
 }
 
 export function Summary({ results }: Props) {
-  const count = Object.fromEntries(ORDER.map((k) => [k, 0])) as Record<StateKey, number>;
+  const count = Object.fromEntries(ALL.map((k) => [k, 0])) as Record<StateKey, number>;
   for (const r of results) count[stateOf(r)]++;
   const total = results.length;
-  const issues = count.kev + count.vuln + count.dep;
+  // 악성 패키지는 드물어 있을 때만 칸을 보여 준다
+  const ORDER = ALL.filter((k) => k !== "mal" || count.mal > 0);
+  const issues = count.mal + count.kev + count.vuln + count.dep;
   const bar = useGrow<HTMLDivElement>(results);
 
   const title =
-    count.kev > 0
+    count.mal > 0
+      ? `악성 패키지 ${count.mal}개가 설치돼 있습니다. 바로 바꾸거나 제거하세요`
+      : count.kev > 0
       ? `${count.kev}개 패키지가 실제 공격에 쓰이는 취약점을 가지고 있습니다`
       : issues > 0
         ? `${total}개 중 ${issues}개 패키지에 조치가 필요합니다`

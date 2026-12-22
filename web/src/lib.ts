@@ -19,9 +19,9 @@ export const fmtShort = (iso: string | null) =>
 /** 숫자를 숫자로 비교한다 ("10.0.0" > "9.0.0") */
 const natural = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
 
-/** 서버(src/sort.ts)와 같은 표시 순서: 실제 공격 중 → 취약(점수 높은 순) → deprecated → 확인 실패 → 나머지 → 이름·버전 */
+/** 서버(src/sort.ts)와 같은 표시 순서: 악성 → 실제 공격 중 → 취약(점수 높은 순) → deprecated → 확인 실패 → 나머지 → 이름·버전 */
 export function sortLikeServer(list: PackageResult[]): PackageResult[] {
-  const rank = (p: PackageResult) => (p.activelyExploited ? 0 : p.vulns.length ? 1 : p.deprecated ? 2 : p.state === "failed" ? 3 : 4);
+  const rank = (p: PackageResult) => (p.malicious ? 0 : p.activelyExploited ? 1 : p.vulns.length ? 2 : p.deprecated ? 3 : p.state === "failed" ? 4 : 5);
   return [...list].sort(
     (a, b) => rank(a) - rank(b) || (b.maxScore ?? -1) - (a.maxScore ?? -1) || natural(a.name, b.name) || natural(a.version, b.version),
   );
@@ -40,16 +40,17 @@ export function parsePkgList(v: unknown): Pkg[] | null {
   return out;
 }
 
-export type StateKey = "kev" | "vuln" | "dep" | "fail" | "ok";
+export type StateKey = "mal" | "kev" | "vuln" | "dep" | "fail" | "ok";
 /** 화면에 보이는 대표 상태 하나 (정렬 순서와 같은 우선순위) */
 export function stateOf(r: PackageResult): StateKey {
+  if (r.malicious) return "mal";
   if (r.activelyExploited) return "kev";
   if (r.vulns.length > 0) return "vuln";
   if (r.state === "failed") return "fail";
   if (r.deprecated) return "dep";
   return "ok";
 }
-export const STATE_LABEL: Record<StateKey, string> = { kev: "실제 공격 중", vuln: "취약", dep: "deprecated", fail: "확인 실패", ok: "문제 없음" };
+export const STATE_LABEL: Record<StateKey, string> = { mal: "악성 패키지", kev: "실제 공격 중", vuln: "취약", dep: "deprecated", fail: "확인 실패", ok: "문제 없음" };
 
 export const TABS = ["scan", "feed", "projects"] as const;
 export type Tab = (typeof TABS)[number];

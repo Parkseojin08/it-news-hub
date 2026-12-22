@@ -5,6 +5,7 @@ import { PgRepo } from "./db/pgRepo";
 import type { Repo } from "./db/repo";
 import { ImmediateDigestPolicy } from "./report/policy";
 import { mailAdapterFromEnv } from "./report/mail";
+import { shutdown, type CollectLock } from "./shutdown";
 
 const env = process.env;
 
@@ -27,10 +28,19 @@ if (!mailAdapter) console.warn("[warn] 메일 설정(GMAIL_* 또는 RESEND_API_K
 // 보고 방식 기본값: 수집할 때마다 받는 사람별로 묶어 바로 보낸다
 const reportPolicy = new ImmediateDigestPolicy(env.WEB_BASE_URL ?? null);
 
-const app = createApp({ repo, fetch: (u, i) => fetch(u, i), env, authenticate, mailAdapter, reportPolicy });
+const collecting: CollectLock = { held: false, closing: false };
+const app = createApp({ collecting, repo, fetch: (u, i) => fetch(u, i), env, authenticate, mailAdapter, reportPolicy });
 
 const port = Number(env.PORT ?? 8787);
 console.log(`IT News Hub API listening on :${port}`);
+
+// 배포·재시작 때 Render 는 SIGTERM 을 보내고 30초 뒤 강제로 끈다. 수집 임대를 남기면 다음 수집이 최대 15분 막힌다
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  process.once(sig, () => {
+    console.log(`${sig}: 종료합니다${collecting.held ? " (수집이 끝나기를 잠시 기다립니다)" : ""}`);
+    void shutdown(collecting, repo).finally(() => process.exit(0));
+  });
+}
 
 export default {
   port,

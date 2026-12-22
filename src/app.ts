@@ -16,6 +16,7 @@ import { saveProjectLock } from "./projects";
 import { MailError, type MailAdapter, type ReportPolicy } from "./report/interfaces";
 import { testMail } from "./report/policy";
 import { clientKey, RateLimiter, Semaphore } from "./rateLimit";
+import type { CollectLock } from "./shutdown";
 import { scanPackages } from "./scan";
 import { advisoryTitleKo } from "./titleKo";
 import * as R from "./api/routes";
@@ -41,6 +42,8 @@ export interface AppDeps {
   reportPolicy?: ReportPolicy | null;
   /** GitHub App. 주지 않으면 환경 변수로 만든다 (설정이 없으면 레포 연결이 꺼진다) */
   github?: GitHubApp | null;
+  /** 지금 이 인스턴스가 하는 수집. 서버가 종료 신호를 받으면 끝나기를 기다리거나 임대를 푼다 (src/shutdown.ts) */
+  collecting?: CollectLock;
   /** 응답 뒤에 이어서 할 일 (웹훅 처리). 테스트에서 기다릴 수 있게 바꿔 끼운다 */
   defer?: (task: Promise<unknown>) => void;
 }
@@ -265,7 +268,21 @@ export function createApp(deps: AppDeps) {
     if (!inflight) {
       inflight = (async () => {
         // 인스턴스가 둘 이상이어도(무중단 배포 겹침 등) 수집은 하나만: DB 임대 (15분이 지나면 풀림)
-        if (!(await deps.repo.acquireLease("collect", 15 * 60))) {
+        const lock = deps.collecting;
+        const got = async () => {
+          if (lock?.closing) return false;
+          // 임대를 얻는 중에 종료 신호가 와도 놓치지 않게, 얻기 전에 표시하고 못 얻으면 되돌린다
+          if (lock) lock.held = true;
+          try {
+            const ok = await deps.repo.acquireLease("collect", 15 * 60);
+            if (lock && !ok) lock.held = false;
+            return ok;
+          } catch (e) {
+            if (lock) lock.held = false;
+            throw e;
+          }
+        };
+        if (!(await got())) {
           return { startedAt: new Date().toISOString(), skipped: "다른 인스턴스가 수집 중입니다", sources: [], matching: { error: "skipped" }, reports: { error: "skipped" } };
         }
         try {
@@ -279,6 +296,7 @@ export function createApp(deps: AppDeps) {
           });
         } finally {
           await deps.repo.releaseLease("collect").catch(() => {});
+          if (lock) lock.held = false;
         }
       })().finally(() => {
         inflight = null;
@@ -344,6 +362,10 @@ export function createApp(deps: AppDeps) {
   app.openapi(R.reuploadRoute, async (c) => {
     const r = await ownProject(c);
     if (r.err) return r.err as never;
+    // 올린 파일이 레포에서 읽은 의존성을 덮지 않게 한다. App 설치가 해제돼 멈춘 연결도 마찬가지다
+    if (r.project!.repo) {
+      return send(c, { error: "GitHub 레포와 연결된 프로젝트입니다. lock 파일을 직접 올리려면 먼저 레포 연결을 끊어 주세요" }, 409);
+    }
     const parsed = parseLockfile(c.req.valid("json").content);
     if (!parsed.ok) return send(c, { error: parsed.message, code: parsed.code }, 422);
     const out = await saveProjectLock(deps.repo, r.project!, parsed.packages, { fetch: deps.fetch }, { reupload: true });
@@ -599,6 +621,8 @@ export function createApp(deps: AppDeps) {
       return send(c, { project, ...outcome.out, skipped: outcome.skipped }, 201);
     } catch (e) {
       if (created) await deps.repo.deleteProject(created.id).catch(() => {});
+      // 다른 인스턴스가 같은 레포를 먼저 저장했다 (유일 인덱스 projects_user_repo_uidx)
+      if ((e as { code?: string })?.code === "23505") return send(c, { error: "이미 저장한 레포입니다. 프로젝트 목록을 새로 고쳐 확인하세요" }, 422);
       throw e;
     } finally {
       importing.delete(importKey);

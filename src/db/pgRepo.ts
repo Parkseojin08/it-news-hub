@@ -2,7 +2,7 @@ import postgres from "postgres";
 import { normalizeLink } from "../feedParser";
 import type { FeedItem, KevEntry, PackageRef } from "../types";
 import { isAfter, sortAtOf, typeRank, type FeedCursor } from "./repo";
-import type { GithubInstallationRow, LockFileState, Project, ProjectRepoInput, ProjectRepoLink, ReportRecord, ReportState, Repo, SourceStatus, StoredCheckResult, StoredFeedItem } from "./repo";
+import type { GithubInstallationRow, LockFileState, Project, ProjectRepoInput, ProjectRepoLink, ReportRecord, ReportState, Repo, RepoSyncRecord, SourceStatus, StoredCheckResult, StoredFeedItem } from "./repo";
 
 const iso = (d: Date | string | null): string | null => (d === null ? null : new Date(d).toISOString());
 
@@ -228,9 +228,10 @@ export class PgRepo implements Repo {
       repo_branch = ${link.branch}, lock_path = null, lock_sha = null, lock_files = ${this.sql.json(files as any)}, synced_at = null, sync_error = null,
       updated_at = now() where id = ${projectId}`;
   }
-  async recordRepoSync(projectId: string, r: { at: string; error: string | null; files?: LockFileState[] }) {
+  async recordRepoSync(projectId: string, r: RepoSyncRecord) {
     const files = r.files ? this.sql.json(r.files as any) : null;
-    await this.sql`update projects set lock_files = coalesce(${files}::jsonb, lock_files), synced_at = ${r.at}, sync_error = ${r.error}
+    await this.sql`update projects set lock_files = coalesce(${files}::jsonb, lock_files), synced_at = ${r.at}, sync_error = ${r.error},
+      repo_branch = coalesce(${r.branch ?? null}::text, repo_branch), repo_full_name = coalesce(${r.fullName ?? null}::text, repo_full_name)
       where id = ${projectId} and repo_id is not null`;
   }
   async listLinkedProjects(q: { limit: number; installationId?: number; repoId?: number }) {

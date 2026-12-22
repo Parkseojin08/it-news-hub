@@ -6,6 +6,7 @@ import {
   defaultOsvConfig,
   fixedVersionsFor,
   isAffectedBy,
+  isMaliciousVuln,
   osvGetVulns,
   osvQueryBatch,
   type OsvConfig,
@@ -62,6 +63,7 @@ export function summarizeVuln(rec: OsvVulnRecord, pkgName: string, kev: Set<stri
     vector,
     fixedVersions: fixedVersionsFor(rec, pkgName),
     activelyExploited: cves.some((c) => kev.has(c)),
+    ...(isMaliciousVuln(rec) ? { malicious: true } : {}),
     url: `https://osv.dev/vulnerability/${encodeURIComponent(rec.id)}`,
   };
 }
@@ -143,6 +145,7 @@ export async function scanPackages(pkgs: PackageRef[], deps: ScanDeps): Promise<
     }
     r.vulns.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || (a.id < b.id ? -1 : 1));
     r.activelyExploited = r.vulns.some((v) => v.activelyExploited);
+    if (r.vulns.some((v) => v.malicious)) r.malicious = true;
     r.maxScore = r.vulns.reduce<number | null>(
       (m, v) => (v.score === null ? m : m === null ? v.score : Math.max(m, v.score)),
       null,
@@ -158,6 +161,7 @@ export async function scanPackages(pkgs: PackageRef[], deps: ScanDeps): Promise<
           return {
             id: v.id,
             fixedVersions: v.fixedVersions,
+            malicious: v.malicious,
             affects: recd && !("error" in recd) ? (ver: string) => isAffectedBy(recd, p.name, ver) : undefined,
           };
         });

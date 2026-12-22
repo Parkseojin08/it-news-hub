@@ -234,14 +234,18 @@ export class GitHubApp {
     return { installationId, id: r.id, fullName: r.full_name, private: !!r.private, defaultBranch: r.default_branch };
   }
 
-  /** 브랜치의 모든 파일과 blob sha·크기 (호출 한 번으로 lock 파일들이 바뀌었는지 안다) */
+  /**
+   * 브랜치의 모든 파일과 blob sha·크기 (호출 한 번으로 lock 파일들이 바뀌었는지 안다).
+   * 파일 10만 개나 응답 7MB 를 넘으면 GitHub 가 목록을 잘라 준다(truncated). 그때는 루트 폴더만 따로 읽어 합친다.
+   * 나머지 폴더는 빠졌을 수 있으니 필요한 파일은 fileInfo 로 경로를 직접 조회한다.
+   */
   async treeBlobs(installationId: number, repoId: number, branch: string): Promise<{ blobs: Map<string, { sha: string; size: number }>; truncated: boolean }> {
-    const j = await this.asInstallation<{ tree: { path: string; type: string; sha: string; size?: number }[]; truncated: boolean }>(
-      installationId,
-      `${API}/repositories/${repoId}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
-    );
+    type Tree = { tree: { path: string; type: string; sha: string; size?: number }[]; truncated: boolean };
+    const url = `${API}/repositories/${repoId}/git/trees/${encodeURIComponent(branch)}`;
+    const j = await this.asInstallation<Tree>(installationId, `${url}?recursive=1`);
+    const root = j.truncated ? (await this.asInstallation<Tree>(installationId, url)).tree : [];
     const blobs = new Map<string, { sha: string; size: number }>();
-    for (const t of j.tree) if (t.type === "blob") blobs.set(t.path, { sha: t.sha, size: t.size ?? 0 });
+    for (const t of [...j.tree, ...root]) if (t.type === "blob") blobs.set(t.path, { sha: t.sha, size: t.size ?? 0 });
     return { blobs, truncated: j.truncated };
   }
 
@@ -254,6 +258,21 @@ export class GitHubApp {
 
   private contentsUrl(repoId: number, path: string, ref: string) {
     return `${API}/repositories/${repoId}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`;
+  }
+
+  /** 파일 하나의 blob sha·크기를 경로로 직접 조회한다. 파일이 없으면 null (object 형식이라 1MB 넘는 파일도 크기를 준다) */
+  async fileInfo(installationId: number, repoId: number, path: string, ref: string): Promise<{ sha: string; size: number } | null> {
+    try {
+      const j = await this.asInstallation<{ type?: string; sha: string; size?: number }>(
+        installationId,
+        this.contentsUrl(repoId, path, ref),
+        "application/vnd.github.object+json",
+      );
+      return j.type === "file" ? { sha: j.sha, size: j.size ?? 0 } : null;
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 404) return null;
+      throw e;
+    }
   }
 
   /** 파일 내용 (raw, 최대 15MB) */

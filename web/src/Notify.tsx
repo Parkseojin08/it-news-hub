@@ -94,7 +94,7 @@ export function Notify({ projectId, notifyEmail, onChanged }: Props) {
             {testing ? "보내는 중" : "테스트 메일 보내기"}
           </button>
           <span className="mut" role="status">
-            {testedTo && <>{testedTo}로 보냈습니다. 몇 분 안에 오지 않으면 스팸함을 확인하세요.</>}
+            {testedTo && <>{testedTo}로 보냈습니다. 몇 분 안에 오지 않으면 스팸함을 확인하세요. 스팸함에 있으면 “스팸 해제”를 눌러야 실제 알림도 받은편지함으로 옵니다.</>}
           </span>
         </div>
       )}

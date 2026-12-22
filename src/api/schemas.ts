@@ -152,6 +152,7 @@ export const LockFileStateSchema = z
     sha: z.string().nullable().openapi({ description: "마지막으로 읽은 blob sha" }),
     packages: z.number().nullable().openapi({ description: "이 파일의 패키지 수" }),
     error: z.string().nullable(),
+    manifest: z.boolean().nullable().optional().openapi({ description: "같은 폴더에 package.json 이 있는지. 모르면 null 이거나 없음" }),
   })
   .openapi("LockFileState");
 export const ProjectRepoSchema = z

@@ -304,6 +304,19 @@ export function buildFixPlan(results: PackageResult[], opts: { kevOnly: boolean 
   return { groups, manual: manual.sort(byName), waiting, noPlacement, fixable: fixed.size };
 }
 
+/** 이 계획이 다루는 취약 패키지 수 (명령어로 올리는 것 + 함께 바뀌는 것 + 직접 확인할 것) */
+export const planTotal = (p: FixPlan) => p.fixable + p.waiting.length + p.manual.length + p.noPlacement;
+
+/** 취약 개수와 명령어 개수가 다른 이유를 한눈에 알 수 있는 안내 */
+export function planSummary(p: FixPlan): string {
+  const total = planTotal(p);
+  if (p.fixable === 0) return `취약 ${total}개 중 명령어로 올릴 수 있는 것이 없습니다.`;
+  const out = [p.fixable === total ? `취약 ${total}개를 모두 올리는 명령어입니다.` : `취약 ${total}개 중 ${p.fixable}개를 올리는 명령어입니다.`];
+  if (p.waiting.length) out.push(`${p.waiting.length}개는 그 패키지가 끌고 온 것이라 함께 올라갈 수 있습니다.`);
+  if (p.manual.length) out.push(`${p.manual.length}개는 직접 확인해야 합니다.`);
+  return out.join(" ");
+}
+
 /** 터미널 종류 */
 export type Shell = "unix" | "powershell" | "cmd";
 

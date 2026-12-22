@@ -123,6 +123,7 @@ input[type="search"]:focus, input:not([type]):focus { border-color: var(--ink); 
 .fix-h h2 { margin: 0; font-size: 22px; letter-spacing: -0.01em; }
 .fix-h p { margin: 6px 0 0; font-size: 14px; max-width: 70ch; }
 .fix-h .row { margin-top: 0; }
+.fix-h .fix-sum { font-size: 15px; font-weight: 600; }
 .fix-g { border: 1.5px solid var(--line); border-left: 4px solid var(--ink); padding: 14px 16px; margin-top: 12px; background: var(--bg); }
 .fix-g.risk-check { border-left-color: var(--mut); }
 .fix-g.manual { border-left-color: var(--line); }

@@ -29,6 +29,8 @@ const yarnText = (deps: Record<string, string>) =>
 /** 가짜 GitHub. 레포 me/app = 루트 package-lock.json + client/yarn.lock + 테스트 예시 lock. setFile 로 내용·sha 를 바꾼다 */
 function fakeGithub() {
   const state = {
+    manifests: ["package.json", "client/package.json", "server/package.json"],
+    truncated: false,
     files: {
       "package-lock.json": { text: lockText({ a: "1.0.0" }), sha: "s1" },
       "client/yarn.lock": { text: yarnText({ a: "1.0.0", b: "2.0.0" }), sha: "y1" },
@@ -64,12 +66,10 @@ function fakeGithub() {
     if (path === "/repositories/100") return json({ id: 100, full_name: "me/app", private: true, default_branch: "main" });
     if (path.startsWith("/repositories/100/git/trees/main")) {
       return json({
-        truncated: false,
+        truncated: state.truncated,
         tree: [
           ...Object.entries(state.files).map(([p, f]) => ({ path: p, type: "blob", sha: f.sha, size: f.text.length })),
-          { path: "package.json", type: "blob", sha: "m0", size: 10 },
-          { path: "client/package.json", type: "blob", sha: "m1", size: 10 },
-          { path: "server/package.json", type: "blob", sha: "m2", size: 10 },
+          ...state.manifests.map((p, i) => ({ path: p, type: "blob", sha: `m${i}`, size: 10 })),
           { path: "node_modules/x/package-lock.json", type: "blob", sha: "n1", size: 10 },
           { path: "README.md", type: "blob", sha: "r1", size: 10 },
         ],
@@ -243,8 +243,8 @@ describe("레포 하나 = 프로젝트 하나, 그 안의 lock 파일 여러 개
     const j = (await r.json()) as any;
     expect(j.project.name).toBe("app");
     expect(j.project.repo.files).toEqual([
-      { path: "client/yarn.lock", format: "yarn", sha: "y1", packages: 2, error: null },
-      { path: "package-lock.json", format: "npm", sha: "s1", packages: 1, error: null },
+      { path: "client/yarn.lock", format: "yarn", sha: "y1", packages: 2, error: null, manifest: true },
+      { path: "package-lock.json", format: "npm", sha: "s1", packages: 1, error: null, manifest: true },
     ]);
     expect(await rowsOf(s, j.project.id)).toEqual([
       ["a@1.0.0", "change_required", "client/yarn.lock,package-lock.json"],
@@ -313,6 +313,33 @@ describe("레포 하나 = 프로젝트 하나, 그 안의 lock 파일 여러 개
       ["b@2.0.0", "none", "client/yarn.lock"],
     ]);
     expect((await s.repo.getProject(p.id))!.repo!.files.map((f) => f.sha)).toEqual(["y2", "s2"]);
+  });
+
+  test("lock 옆에 package.json 이 있는지 남긴다: lock 이 그대로여도 따라가고, 목록이 잘렸으면 없다고 하지 않는다", async () => {
+    const s = setup();
+    const p = await linkAndCreate(s);
+    const manifests = async () => Object.fromEntries((await s.repo.getProject(p.id))!.repo!.files.map((f) => [f.path, f.manifest]));
+    expect(await manifests()).toEqual({ "client/yarn.lock": true, "package-lock.json": true });
+
+    const reads = s.gh.state.rawReads;
+    s.gh.state.manifests = ["package.json"];
+    expect(await collect(s)).toEqual({ checked: 1, updated: 0, failed: 0 });
+    expect(await manifests()).toEqual({ "client/yarn.lock": false, "package-lock.json": true });
+    expect(s.gh.state.rawReads).toBe(reads); // lock 내용은 다시 받지 않는다
+
+    s.gh.state.truncated = true;
+    await collect(s);
+    expect(await manifests()).toEqual({ "client/yarn.lock": null, "package-lock.json": true });
+
+    // 이 칸이 없던 예전 기록도 다음 확인 때 채워진다
+    const old = (await s.repo.getProject(p.id))!.repo!.files.map(({ manifest: _m, ...f }) => f);
+    await s.repo.recordRepoSync(p.id, { at: "2026-12-21T00:00:00.000Z", error: null, files: old });
+    s.gh.state.truncated = false;
+    await collect(s);
+    expect(await manifests()).toEqual({ "client/yarn.lock": false, "package-lock.json": true });
+    // 화면이 읽는 응답에도 들어 있다
+    const j = (await (await s.app.fetch(call("GET", `/api/projects/${p.id}`))).json()) as any;
+    expect(j.project.repo.files.map((f: any) => f.manifest).sort()).toEqual([false, true]);
   });
 
   test("한 파일이 사라지면 그 파일만 오류로 두고 지난 결과를 이어받는다", async () => {

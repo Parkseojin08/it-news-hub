@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildFixPlan, cdLine, forShell, isBreaking, joinLines } from "./fix";
+import { buildFixPlan, cdLine, forShell, isBreaking, joinLines, planSummary, planTotal } from "./fix";
 import type { PackageResult, Placement } from "./types";
 
 const place = (p: Partial<Placement> = {}): Placement => ({ direct: [], parents: [], ranges: [], roots: [], devOnly: false, alias: null, ...p });
@@ -212,6 +212,21 @@ describe("고치는 명령어", () => {
 
   test("취약점 없는 패키지는 대상이 아니다", () => {
     expect(buildFixPlan([r("a", "1.0.0", { vulns: [], recommended: "1.0.1", via: root() })], { kevOnly: false }).fixable).toBe(0);
+  });
+});
+
+describe("개수 안내", () => {
+  const express = r("express", "4.17.1", { recommended: "4.20.0", via: place({ direct: [{ workspace: "", kind: "prod" }], roots: ["express"] }) });
+  const under = (n: string) => r(n, "1.0.0", { recommended: "1.0.1", fitsParents: false, via: place({ parents: ["express"], ranges: ["1.0.0"], roots: ["express"] }) });
+  const plan = (rs: PackageResult[]) => buildFixPlan(rs, { kevOnly: false });
+  test("명령어 수가 취약 수보다 적은 이유를 함께 적는다", () => {
+    const p = plan([express, under("qs"), under("send"), r("nofix", "1.0.0", { recommendedKind: "no_fix", via: root() })]);
+    expect(planTotal(p)).toBe(4);
+    expect(planSummary(p)).toBe("취약 4개 중 1개를 올리는 명령어입니다. 2개는 그 패키지가 끌고 온 것이라 함께 올라갈 수 있습니다. 1개는 직접 확인해야 합니다.");
+  });
+  test("모두 명령어로 올리는 경우와 하나도 없는 경우", () => {
+    expect(planSummary(plan([express]))).toBe("취약 1개를 모두 올리는 명령어입니다.");
+    expect(planSummary(plan([r("nofix", "1.0.0", { recommendedKind: "no_fix", via: root() })]))).toBe("취약 1개 중 명령어로 올릴 수 있는 것이 없습니다.");
   });
 });
 

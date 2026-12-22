@@ -83,6 +83,8 @@ export interface LockFileState {
   /** 이 파일의 패키지 수 */
   packages: number | null;
   error: string | null;
+  /** 같은 폴더에 package.json 이 있는지. 모르면 null 이거나 없음 */
+  manifest?: boolean | null;
 }
 /** 레포 하나 = 프로젝트 하나, 그 안의 lock 파일 여러 개 */
 export interface ProjectRepo {

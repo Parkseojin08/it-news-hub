@@ -506,10 +506,15 @@ function ProjectsTab() {
                         files.map((f) => {
                           const mine = all.filter((r) => r.sources?.includes(f.path));
                           if (!mine.some((r) => r.vulns.length > 0)) return null;
-                          return <FixCommands key={f.path} file={f.path} results={mine.map(forFile(f.path))} cwd={dirOf(f.path)} />;
+                          return <FixCommands key={f.path} file={f.path} results={mine.map(forFile(f.path))} cwd={dirOf(f.path)} noManifest={f.manifest === false} />;
                         })
                       ) : (
-                        <FixCommands results={cmdResults} file={cmdPath ?? undefined} cwd={cmdPath ? dirOf(cmdPath) : undefined} />
+                        <FixCommands
+                          results={cmdResults}
+                          file={cmdPath ?? undefined}
+                          cwd={cmdPath ? dirOf(cmdPath) : undefined}
+                          noManifest={files.find((f) => f.path === cmdPath)?.manifest === false}
+                        />
                       )}
                       <Notify
                         key={open.project.id}

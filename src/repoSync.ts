@@ -58,8 +58,16 @@ export async function syncProjectRepo(deps: RepoSyncDeps, project: Project, opts
   try {
     const tree = await deps.github.treeBlobs(link.installationId, link.repoId, link.branch);
     const changed = opts.force || link.files.some((f) => tree.blobs.get(f.path)?.sha !== f.sha || f.error !== null);
+    /** lock 과 같은 폴더의 package.json 유무. 목록이 잘렸으면 못 찾아도 없다고 하지 않는다 */
+    const withManifest = (f: LockFileState): LockFileState => {
+      const dir = f.path.slice(0, f.path.lastIndexOf("/") + 1);
+      return { ...f, manifest: tree.blobs.has(`${dir}package.json`) ? true : tree.truncated ? null : false };
+    };
     if (!changed) {
-      await deps.repo.recordRepoSync(project.id, { at: now(), error: null });
+      // lock 은 그대로여도 package.json 이 생기거나 없어졌으면(또는 이 칸이 없던 예전 기록이면) 상태만 고친다
+      const files = link.files.map(withManifest);
+      const same = files.every((f, i) => f.manifest === link.files[i]!.manifest);
+      await deps.repo.recordRepoSync(project.id, { at: now(), error: null, ...(same ? {} : { files }) });
       return { kind: "unchanged" };
     }
 
@@ -94,7 +102,7 @@ export async function syncProjectRepo(deps: RepoSyncDeps, project: Project, opts
     if (perFile.length === 0) {
       // 하나도 읽지 못하면 이전 점검 결과를 그대로 둔다 (빈 목록으로 덮어 "해결됨" 으로 바꾸지 않는다)
       const error = states.find((s) => s.error)?.error ?? "lock 파일을 읽지 못했습니다";
-      await deps.repo.recordRepoSync(project.id, { at: now(), error, files: states });
+      await deps.repo.recordRepoSync(project.id, { at: now(), error, files: states.map(withManifest) });
       return { kind: "error", error };
     }
     // 이번에 읽지 못한 파일은 지난번 결과를 이어받는다 (일시적인 GitHub 오류로 그 파일의 패키지가 사라지지 않게)
@@ -111,7 +119,7 @@ export async function syncProjectRepo(deps: RepoSyncDeps, project: Project, opts
     const merged = mergeLockPackages(perFile);
     const out = await saveProjectLock(deps.repo, project, merged, { fetch: deps.fetch }, { reupload: true });
     const failed = states.filter((s) => s.error).length;
-    await deps.repo.recordRepoSync(project.id, { at: now(), error: failed ? `lock 파일 ${failed}개를 읽지 못했습니다` : null, files: states });
+    await deps.repo.recordRepoSync(project.id, { at: now(), error: failed ? `lock 파일 ${failed}개를 읽지 못했습니다` : null, files: states.map(withManifest) });
     return { kind: "updated", out, skipped };
   } catch (e) {
     const error = isGithubFailure(e) ? githubErrorMessage(e) : "다시 점검하지 못했습니다. 잠시 뒤 다시 시도합니다";

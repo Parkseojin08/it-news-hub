@@ -1,6 +1,6 @@
 // 점검 결과 → 프로젝트 터미널에 붙여 넣을 고치는 명령어
 import { useEffect, useId, useMemo, useState } from "react";
-import { buildFixPlan, cdLine, forShell, type FixGroup, type Shell } from "./fix";
+import { buildFixPlan, cdLine, forShell, planSummary, planTotal, type FixGroup, type Shell } from "./fix";
 import type { PackageResult } from "./types";
 
 interface Props {
@@ -9,6 +9,8 @@ interface Props {
   cwd?: string;
   /** 제목 옆에 붙일 lock 파일 경로 (레포 전체 보기에서 파일마다 나눠 보여 줄 때) */
   file?: string;
+  /** lock 파일 폴더에 package.json 이 없음. 설치 명령이 상위 폴더의 package.json 을 바꾸므로 명령어 대신 이유를 보여 준다 */
+  noManifest?: boolean;
 }
 
 const RISK_LABEL: Record<FixGroup["risk"], string> = { safe: "바로 실행", check: "확인 후 실행" };
@@ -108,7 +110,7 @@ function Fold({
   );
 }
 
-export function FixCommands({ results, cwd, file }: Props) {
+export function FixCommands({ results, cwd, file, noManifest }: Props) {
   const cd = cwd ? cdLine(cwd) : null;
   const [shell, setShellState] = useState<Shell>(initialShell);
   const setShell = (v: Shell) => {
@@ -138,17 +140,18 @@ export function FixCommands({ results, cwd, file }: Props) {
                 ▸
               </span>
               고치는 명령어{file && <code className="fix-file">{file}</code>}
-              <span className="mut fix-count">{plan.fixable}개</span>
+              <span className="mut fix-count">취약 {planTotal(plan)}개</span>
             </button>
           </h2>
-          {open && (
+          {open && !noManifest && hasTargets && <p className="fix-sum">{planSummary(plan)}</p>}
+          {open && !noManifest && (
             <p className="mut">
               {cd ? `레포 루트에서 연 터미널에 붙여 넣으세요 (첫 명령 ${shaped([])[0]} 로 이 lock 파일 폴더로 이동합니다).` : "package.json 이 있는 프로젝트 폴더의 터미널에 붙여 넣으세요."}{" "}
               {SHELL_TIP[shell]} 실행한 뒤 lock 파일을 다시 올리면(레포를 연결했다면 push 하면) 해결됐는지 확인됩니다.
             </p>
           )}
         </div>
-        {open && (
+        {open && !noManifest && (
           <div className="row">
             <div className="seg" role="radiogroup" aria-labelledby={sid}>
               <span id={sid} className="sr">
@@ -168,12 +171,20 @@ export function FixCommands({ results, cwd, file }: Props) {
               </label>
             )}
             {safe.length > 0 && safe.length < plan.groups.length && <CopyButton text={text(safe.flatMap((g) => g.lines))} label="바로 실행할 것만 복사" />}
-            {plan.groups.length > 0 && <CopyButton text={text(plan.groups.flatMap((g) => g.lines))} label={`전부 복사 (${plan.fixable}개)`} primary />}
+            {plan.groups.length > 0 && <CopyButton text={text(plan.groups.flatMap((g) => g.lines))} label="명령어 전부 복사" primary />}
           </div>
         )}
       </div>
 
-      {open && (
+      {open && noManifest && (
+        <div className="alert warn">
+          <span>
+            이 lock 파일이 있는 폴더에 <code>package.json</code> 이 없어 명령어를 만들지 않았습니다. 여기서 설치 명령을 실행하면 이 파일 대신 상위 폴더의{" "}
+            <code>package.json</code> 이 바뀔 수 있습니다. 테스트나 예시용 파일이라면 위의 “묶을 파일 바꾸기”에서 체크를 풀어 목록에서 빼세요.
+          </span>
+        </div>
+      )}
+      {open && !noManifest && (
         <>
           {!hasTargets && <p className="mut">고를 대상이 없습니다.</p>}
 

@@ -25,6 +25,7 @@ beforeAll(async () => {
   await db.exec("create schema auth; create table auth.users (id uuid primary key);");
   await db.exec(readFileSync(join(import.meta.dir, "..", "migrations", "0005_github_repos.sql"), "utf8"));
   await db.exec(readFileSync(join(import.meta.dir, "..", "migrations", "0006_repo_lock_files.sql"), "utf8"));
+  await db.exec(readFileSync(join(import.meta.dir, "..", "migrations", "0007_advisory_cwes.sql"), "utf8"));
   server = new PGLiteSocketServer({ db, port: PORT, host: "127.0.0.1" });
   await server.start();
   repo = new PgRepo(`postgres://postgres:postgres@127.0.0.1:${PORT}/postgres`, { max: 1 });
@@ -65,6 +66,21 @@ describe("PgRepo (실제 PostgreSQL)", () => {
     expect((await repo.listPendingAdvisoryMatches(10))[0]!.attempts).toBe(1);
     await repo.finishAdvisoryMatch(pending[0]!.id, true);
     expect(await repo.listPendingAdvisoryMatches(10)).toEqual([]);
+  });
+
+  test("이미 있는 권고: cwes·product 만 채우고 새 항목으로 돌려주지 않는다. 빈 값으로 지우지 않는다", async () => {
+    const T = "2025-06-01T00:00:00.000Z";
+    const read = async () => (await repo.listFeedItems({ type: "advisory", limit: 200 })).find((f) => f.title === "adv 50")!.advisory!;
+    expect((await repo.insertFeedItems([adv(50, T)])).length).toBe(1);
+    expect(await read()).toMatchObject({ cwes: [], product: null });
+    const mixed = await repo.insertFeedItems([adv(50, T, { cwes: ["CWE-78", "CWE-20"], product: "Mitel MiCollab" }), adv(51, T, { cwes: ["CWE-79"] })]);
+    expect(mixed.map((f) => f.title)).toEqual(["adv 51"]);
+    expect(await read()).toMatchObject({ cwes: ["CWE-78", "CWE-20"], product: "Mitel MiCollab" });
+    await repo.insertFeedItems([adv(50, T)]);
+    expect(await read()).toMatchObject({ cwes: ["CWE-78", "CWE-20"], product: "Mitel MiCollab" });
+    // 다른 출처가 같은 링크를 가리켜도 바꾸지 않는다
+    await repo.insertFeedItems([{ ...adv(50, T, { cwes: ["CWE-1"] }), source: "other" }]);
+    expect((await read()).cwes).toEqual(["CWE-78", "CWE-20"]);
   });
 
   test("500건 넘는 일괄 저장 (청크 경계)", async () => {

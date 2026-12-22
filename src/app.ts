@@ -15,6 +15,7 @@ import { saveProjectLock } from "./projects";
 import type { MailAdapter, ReportPolicy } from "./report/interfaces";
 import { clientKey, RateLimiter, Semaphore } from "./rateLimit";
 import { scanPackages } from "./scan";
+import { advisoryTitleKo } from "./titleKo";
 import * as R from "./api/routes";
 
 /** 공개 응답용 오류 요약. 내부 주소·원문은 내보내지 않는다 (리뷰 LOW) */
@@ -212,6 +213,7 @@ export function createApp(deps: AppDeps) {
         id: it.id,
         type: it.type,
         title: it.title,
+        titleKo: advisoryTitleKo(it),
         link: it.link,
         source: it.source,
         publishedAt: it.publishedAt,

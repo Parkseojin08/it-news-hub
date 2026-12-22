@@ -102,7 +102,8 @@ export const FeedItemSchema = z
   .object({
     id: z.number(),
     type: z.enum(["advisory", "news"]),
-    title: z.string(),
+    title: z.string().openapi({ description: "출처의 원문 제목" }),
+    titleKo: z.string().nullable().openapi({ description: "보안 권고의 한글 제목 (제품·패키지 이름과 취약점 종류로 규칙에 따라 만든다). 만들 수 없으면 null" }),
     link: z.string(),
     source: z.string(),
     publishedAt: z.string().nullable(),

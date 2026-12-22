@@ -52,6 +52,22 @@ async function getText(ctx: CollectorContext, url: string) {
   return r.text();
 }
 
+/** 출처가 준 CWE 번호만 순서대로 남긴다 */
+function cweIds(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.filter((x): x is string => typeof x === "string" && /^CWE-\d+$/.test(x)))];
+}
+
+/** KEV 의 제조사와 제품을 한 이름으로. 제품 이름이 제조사로 시작하면 겹쳐 쓰지 않는다 (Acronis + Acronis Backup) */
+export function kevProduct(vendor: string, product: string): string | null {
+  const v = vendor.trim();
+  const p = product.trim();
+  if (!v || !p) return v || p || null;
+  const rest = p.slice(v.length);
+  const starts = p.toLowerCase().startsWith(v.toLowerCase()) && !/^[a-z0-9]/i.test(rest);
+  return starts ? p : `${v} ${p}`;
+}
+
 export function mapGithubAdvisories(list: any[], sourceId: string): CollectorOutput["items"] {
   if (!Array.isArray(list)) throw new Error("GitHub Advisory 응답이 배열이 아닙니다");
   return list
@@ -74,6 +90,7 @@ export function mapGithubAdvisories(list: any[], sourceId: string): CollectorOut
           ranges: vulns
             .filter((v: any) => typeof v.vulnerable_version_range === "string")
             .map((v: any) => ({ packageName: v.package.name, vulnerableRange: v.vulnerable_version_range })),
+          cwes: cweIds((Array.isArray(a.cwes) ? a.cwes : []).map((w: any) => w?.cwe_id)),
         },
       };
     });
@@ -96,15 +113,15 @@ export const KEV_MIN_ENTRIES = 100;
 
 export function mapKev(json: any, sourceId: string): CollectorOutput {
   if (!json || !Array.isArray(json.vulnerabilities)) throw new Error("KEV 응답 형식이 예상과 다릅니다");
-  const kev: KevEntry[] = json.vulnerabilities
-    .filter((v: any) => typeof v?.cveID === "string")
-    .map((v: any) => ({
-      cveId: v.cveID,
-      vendorProject: String(v.vendorProject ?? ""),
-      product: String(v.product ?? ""),
-      vulnerabilityName: String(v.vulnerabilityName ?? ""),
-      dateAdded: String(v.dateAdded ?? ""),
-    }));
+  const valid = json.vulnerabilities.filter((v: any) => typeof v?.cveID === "string");
+  const cwes = new Map<string, string[]>(valid.map((v: any) => [v.cveID, cweIds(v.cwes)]));
+  const kev: KevEntry[] = valid.map((v: any) => ({
+    cveId: v.cveID,
+    vendorProject: String(v.vendorProject ?? ""),
+    product: String(v.product ?? ""),
+    vulnerabilityName: String(v.vulnerabilityName ?? ""),
+    dateAdded: String(v.dateAdded ?? ""),
+  }));
   const items = kev.map((k) => ({
     title: `${k.cveId}: ${k.vulnerabilityName}`,
     // KEV 항목에는 개별 링크가 없다. CVE 상세는 NVD 를 가리킨다 (docs/issues.md)
@@ -112,7 +129,13 @@ export function mapKev(json: any, sourceId: string): CollectorOutput {
     source: sourceId,
     publishedAt: k.dateAdded ? new Date(`${k.dateAdded}T00:00:00Z`).toISOString() : null,
     type: "advisory" as const,
-    advisory: { advisoryId: k.cveId, cveIds: [k.cveId], packages: [] },
+    advisory: {
+      advisoryId: k.cveId,
+      cveIds: [k.cveId],
+      packages: [],
+      cwes: cwes.get(k.cveId) ?? [],
+      product: kevProduct(k.vendorProject, k.product),
+    },
   }));
   return { items, kev };
 }

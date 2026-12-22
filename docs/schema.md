@@ -16,7 +16,7 @@
 | --- | --- | --- | --- |
 | 출처 상태 | source_status | source_id | last_attempt_at, last_success_at, last_error |
 | 뉴스 항목 | news_items | id, link(unique) | source_id, title, published_at, collected_at |
-| 보안 권고 | advisories | id, link(unique) | source_id, title, published_at, advisory_id, cve_ids[], packages[], vulnerable_ranges(jsonb), match_pending, match_attempts |
+| 보안 권고 | advisories | id, link(unique) | source_id, title, published_at, advisory_id, cve_ids[], packages[], vulnerable_ranges(jsonb), match_pending, match_attempts, cwes[], product (한글 제목용 — 0007) |
 | KEV 사본 | kev_entries | cve_id | vendor_project, product, vulnerability_name, date_added |
 | 프로젝트 | projects | id(uuid) | user_id(auth.users.id 참조, 탈퇴 시 cascade 삭제 — 0004), name, notify_email |
 | 의존성 | dependencies | (project_id, name, version) | |

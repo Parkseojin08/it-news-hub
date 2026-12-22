@@ -38,13 +38,21 @@ export class MemoryRepo implements Repo {
 
   async insertFeedItems(items: FeedItem[]) {
     this.writes.push("insertFeedItems");
-    const existing = new Set(this.feed.map((f) => f.link));
+    const existing = new Map(this.feed.map((f) => [f.link, f]));
     const out: StoredFeedItem[] = [];
     for (const it of items) {
       const link = normalizeLink(it.link);
-      if (existing.has(link)) continue;
-      existing.add(link);
+      const prev = existing.get(link);
+      if (prev) {
+        // 이미 있는 권고는 cwes·product 만 채운다 (PgRepo 와 같다)
+        if (prev.advisory && it.advisory && prev.source === it.source) {
+          if (it.advisory.cwes?.length) prev.advisory.cwes = it.advisory.cwes;
+          if (it.advisory.product) prev.advisory.product = it.advisory.product;
+        }
+        continue;
+      }
       const s: StoredFeedItem = { ...it, link, id: this.seq++, collectedAt: this.now() };
+      existing.set(link, s);
       this.feed.push(s);
       if (s.type === "advisory" && (s.advisory?.packages.length ?? 0) > 0) this.pendingMatch.set(s.id, { pending: true, attempts: 0 });
       out.push(s);

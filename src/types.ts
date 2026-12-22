@@ -51,6 +51,10 @@ export interface FeedItem {
     packages: string[]; // npm 패키지 이름
     /** GitHub 권고의 영향 범위 (">= 1.0.0, < 1.2.3"). 회원 프로젝트 대조 재시도에 쓴다 (D-21) */
     ranges?: AdvisoryRange[];
+    /** 취약점 종류 번호 (CWE-79 등). 한글 제목에 쓴다 */
+    cwes?: string[];
+    /** CISA KEV 의 제조사·제품 이름. npm 권고는 packages 를 쓴다 */
+    product?: string | null;
   };
 }
 

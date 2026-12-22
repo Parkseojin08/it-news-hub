@@ -246,8 +246,13 @@ function FeedTab() {
             </div>
             <div className="f-main">
               <a href={safeHref(it.link)} target="_blank" rel="noopener noreferrer">
-                {it.title}
+                {it.titleKo ?? it.title}
               </a>
+              {it.titleKo && (
+                <p className="f-orig" lang="en">
+                  {it.title}
+                </p>
+              )}
               <p className="mut">
                 {srcName(it.source)}
                 {it.areas.length > 0 && ` · ${it.areas.map(label).join(", ")}`}

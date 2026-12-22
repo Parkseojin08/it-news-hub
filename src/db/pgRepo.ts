@@ -22,7 +22,9 @@ export class PgRepo implements Repo {
   /**
    * 500건씩 한 번의 쿼리로 넣는다 (jsonb_to_recordset). 한 건씩 넣으면 첫 수집(KEV 1,800여 건 등)이
    * 수 분 걸려 수집 호출이 시간 초과로 끊겼다 (2026-12-16 실제 배포에서 확인).
-   * 같은 링크는 입력 안에서 먼저 하나로 줄이고, DB 에 이미 있으면 on conflict 로 건너뛴다.
+   * 같은 링크는 입력 안에서 먼저 하나로 줄이고, DB 에 이미 있으면 새로 넣지 않는다.
+   * 이미 있는 권고는 cwes·product 만 채운다 (0007 이전에 저장된 것, 출처가 나중에 붙인 것).
+   * 돌려주는 것은 새로 넣은 항목뿐이다.
    */
   async insertFeedItems(items: FeedItem[]): Promise<StoredFeedItem[]> {
     const byLink = new Map<string, FeedItem>();
@@ -47,21 +49,32 @@ export class PgRepo implements Repo {
         packages: it.advisory?.packages ?? [],
         vulnerable_ranges: it.advisory?.ranges ?? [],
         match_pending: (it.advisory?.packages.length ?? 0) > 0,
+        cwes: it.advisory?.cwes ?? [],
+        product: it.advisory?.product ?? null,
       }));
       const rows = await this.sql`
-        insert into advisories (source_id, title, link, published_at, advisory_id, cve_ids, packages, vulnerable_ranges, match_pending)
+        insert into advisories (source_id, title, link, published_at, advisory_id, cve_ids, packages, vulnerable_ranges, match_pending, cwes, product)
         select x.source_id, x.title, x.link, x.published_at, x.advisory_id,
                coalesce(array(select jsonb_array_elements_text(x.cve_ids)), '{}'),
                coalesce(array(select jsonb_array_elements_text(x.packages)), '{}'),
                coalesce(x.vulnerable_ranges, '[]'::jsonb),
-               coalesce(x.match_pending, false)
+               coalesce(x.match_pending, false),
+               coalesce(array(select jsonb_array_elements_text(x.cwes)), '{}'),
+               x.product
         from jsonb_to_recordset(${this.sql.json(payload as any)}::jsonb)
           as x(source_id text, title text, link text, published_at timestamptz, advisory_id text, cve_ids jsonb, packages jsonb,
-               vulnerable_ranges jsonb, match_pending boolean)
-        on conflict (link) do nothing
-        returning id, link, collected_at`;
+               vulnerable_ranges jsonb, match_pending boolean, cwes jsonb, product text)
+        on conflict (link) do update set
+          cwes = case when cardinality(excluded.cwes) > 0 then excluded.cwes else advisories.cwes end,
+          product = coalesce(excluded.product, advisories.product)
+        where advisories.source_id = excluded.source_id
+          and ((cardinality(excluded.cwes) > 0 and excluded.cwes is distinct from advisories.cwes)
+            or (excluded.product is not null and excluded.product is distinct from advisories.product))
+        returning id, link, collected_at, (xmax = 0) as inserted`;
       const map = new Map(chunk.map((c) => [c.link, c]));
-      for (const r of rows as any[]) out.push({ ...map.get(r.link)!, id: Number(r.id), collectedAt: iso(r.collected_at)! });
+      for (const r of rows as any[]) {
+        if (r.inserted) out.push({ ...map.get(r.link)!, id: Number(r.id), collectedAt: iso(r.collected_at)! });
+      }
     }
 
     for (let i = 0; i < news.length; i += CHUNK) {
@@ -102,7 +115,7 @@ export class PgRepo implements Repo {
         publishedAt: iso(r.published_at),
         collectedAt: iso(r.collected_at)!,
         type: "advisory" as const,
-        advisory: { advisoryId: r.advisory_id, cveIds: r.cve_ids ?? [], packages: r.packages ?? [] },
+        advisory: { advisoryId: r.advisory_id, cveIds: r.cve_ids ?? [], packages: r.packages ?? [], cwes: r.cwes ?? [], product: r.product ?? null },
       })),
       ...news.map((r: any) => ({
         id: Number(r.id),

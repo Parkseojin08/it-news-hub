@@ -58,6 +58,8 @@ export interface FeedItem {
   id: number;
   type: "advisory" | "news";
   title: string;
+  /** 보안 권고의 한글 제목. 만들 수 없으면 null (원문만 보여준다) */
+  titleKo?: string | null;
   link: string;
   source: string;
   publishedAt: string | null;

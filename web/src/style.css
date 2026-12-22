@@ -227,9 +227,10 @@ ol.feed { list-style: none; padding: 0; margin: 0; }
 .tag { font-weight: 600; font-size: 13px; }
 .tag.t-advisory::before { content: ""; display: inline-block; width: 8px; height: 8px; background: var(--ink); margin-right: 6px; vertical-align: 1px; }
 .tag.t-news::before { content: ""; display: inline-block; width: 8px; height: 8px; border: 1.5px solid var(--ink); margin-right: 6px; vertical-align: 1px; }
-.f-main a { font-size: 18px; font-weight: 600; line-height: 1.35; text-decoration: none; }
+.f-main a { font-size: 18px; font-weight: 600; line-height: 1.35; text-decoration: none; word-break: keep-all; overflow-wrap: anywhere; }
 .f-main a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .f-main p { margin: 6px 0 0; font-size: 14px; }
+.f-main .f-orig { margin-top: 4px; overflow-wrap: anywhere; }
 .f-main code { background: var(--soft); padding: 1px 5px; margin-right: 4px; font-size: 13px; }
 @media (max-width: 700px) {
   .feed li { grid-template-columns: minmax(0, 1fr); gap: 6px; }

@@ -4,6 +4,12 @@ import type { FeedItem, KevEntry, PackageRef } from "../types";
 import { isAfter, sortAtOf, typeRank, type FeedCursor } from "./repo";
 import type { GithubInstallationRow, LockFileState, Project, ProjectRepoInput, ProjectRepoLink, ReportRecord, ReportState, Repo, RepoSyncRecord, SourceStatus, StoredCheckResult, StoredFeedItem } from "./repo";
 
+/**
+ * text[] 의 형식 번호. sql.array 에 주지 않으면 드라이버가 접속 뒤에 읽어 온 형식 표로 짐작하는데,
+ * 새 접속의 첫 조회에는 그 표가 아직 없어 "requires array on right side" 로 실패한다 (서버가 깨어난 뒤 첫 점검)
+ */
+const TEXT_ARRAY = 1009;
+
 const iso = (d: Date | string | null): string | null => (d === null ? null : new Date(d).toISOString());
 
 /** PostgreSQL(Supabase) 저장소. 스키마는 migrations/0001_init.sql */
@@ -148,7 +154,7 @@ export class PgRepo implements Repo {
   }
   async kevLookup(cveIds: string[]) {
     if (cveIds.length === 0) return new Set<string>();
-    const rows = await this.sql`select cve_id from kev_entries where cve_id = any(${this.sql.array(cveIds)})`;
+    const rows = await this.sql`select cve_id from kev_entries where cve_id = any(${this.sql.array(cveIds, TEXT_ARRAY)})`;
     return new Set(rows.map((r: any) => r.cve_id as string));
   }
 
@@ -288,7 +294,7 @@ export class PgRepo implements Repo {
   }
   async findProjectsUsingPackages(names: string[]) {
     if (names.length === 0) return [];
-    const rows = await this.sql`select project_id, name, version from dependencies where name = any(${this.sql.array(names)})`;
+    const rows = await this.sql`select project_id, name, version from dependencies where name = any(${this.sql.array(names, TEXT_ARRAY)})`;
     return rows.map((r: any) => ({ projectId: r.project_id, name: r.name, version: r.version }));
   }
 
@@ -334,7 +340,7 @@ export class PgRepo implements Repo {
       }
       if (state.keepKeys) {
         await tx`delete from check_results where project_id = ${projectId}
-          and not (package_name || '@' || installed_version = any(${tx.array(state.keepKeys)}))`;
+          and not (package_name || '@' || installed_version = any(${tx.array(state.keepKeys, TEXT_ARRAY)}))`;
       }
       await tx`update projects set updated_at = now() where id = ${projectId}`;
     });
@@ -349,7 +355,7 @@ export class PgRepo implements Repo {
   }
   async deleteCheckResultsExcept(projectId: string, keys: string[]) {
     await this.sql`delete from check_results where project_id = ${projectId}
-      and not (package_name || '@' || installed_version = any(${this.sql.array(keys)}))`;
+      and not (package_name || '@' || installed_version = any(${this.sql.array(keys, TEXT_ARRAY)}))`;
   }
 
   async markAdvisoryMatch(feedItemId: number, projectId: string) {

@@ -228,6 +228,24 @@ describe("PgRepo (실제 PostgreSQL)", () => {
     expect((await repo.getProject(p.id))!.repo).toBeNull();
   });
 
+  // 서버가 막 켜졌을 때의 첫 조회. 드라이버가 배열 형식을 아직 모를 때도 되어야 한다 (운영에서 첫 점검이 "KEV 조회 실패"로 끝났다)
+  for (const [name, call] of [
+    ["kevLookup", (r: PgRepo) => r.kevLookup(["CVE-0000-1", 'a,"b\\'])],
+    ["findProjectsUsingPackages", (r: PgRepo) => r.findProjectsUsingPackages(["no-such", "@a/b"])],
+    ["deleteCheckResultsExcept", (r: PgRepo) => r.deleteCheckResultsExcept("66666666-6666-6666-6666-666666666666", ["a@1.0.0"]).then(() => [])],
+  ] as const) {
+    test(`새 연결의 첫 조회가 배열이어도 된다: ${name}`, async () => {
+      await repo.close();
+      const fresh = new PgRepo(`postgres://postgres:postgres@127.0.0.1:${PORT}/postgres`, { max: 1 });
+      try {
+        expect([...((await call(fresh)) as Iterable<unknown>)]).toEqual([]);
+      } finally {
+        await fresh.close();
+        repo = new PgRepo(`postgres://postgres:postgres@127.0.0.1:${PORT}/postgres`, { max: 1 });
+      }
+    });
+  }
+
   test("0009: 연결된 프로젝트의 파일 sha 만 비우고, 멈춘 연결과 나머지 값은 그대로 둔다", async () => {
     const files = [
       { path: "bun.lock", format: "bun" as const, sha: "s1", packages: 50, error: null, manifest: true },

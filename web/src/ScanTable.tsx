@@ -10,19 +10,20 @@ interface Props {
   showSources?: boolean;
 }
 
-function recommendText(r: PackageResult): string {
-  if (r.state === "failed") return "-";
+/** 권장 버전과 덧붙이는 설명 (좁은 표에서는 설명이 아랫줄로 간다) */
+function recommendText(r: PackageResult): { text: string; note?: string } {
+  if (r.state === "failed") return { text: "-" };
   switch (r.recommendedKind) {
     case "fix_same_major":
-      return r.recommended!;
+      return { text: r.recommended! };
     case "fix_major_change":
-      return `${r.recommended} (메이저 변경)`;
+      return { text: r.recommended!, note: "메이저 변경" };
     case "no_fix":
-      return "수정 버전 없음";
+      return { text: "수정 버전 없음" };
     case "same_major_latest":
-      return `${r.recommended} (같은 메이저 최신, 참고)`;
+      return { text: r.recommended!, note: "같은 메이저 최신" };
     default:
-      return "-";
+      return { text: "-" };
   }
 }
 
@@ -53,52 +54,88 @@ export function ScanTable({ results, statusOf, showSources }: Props) {
         <table className="scan stack">
           <thead>
             <tr>
-              <th>패키지</th>
-              <th>상태</th>
-              <th>심각도</th>
-              <th>권장 버전</th>
-              <th>latest</th>
-              {statusOf && <th>점검 상태</th>}
+              <th className="c-pkg">패키지</th>
+              <th className="c-state">상태</th>
+              <th className="c-sev">심각도</th>
+              <th className="c-rec">권장 버전</th>
+              <th className="c-latest">latest</th>
+              {statusOf && <th className="c-status">점검 상태</th>}
             </tr>
           </thead>
           <tbody ref={ref}>
-            {shown.map((r) => {
-              const s = stateOf(r);
-              const hasMore = r.vulns.length > 0 || r.failureReasons.length > 0 || !!r.deprecated || r.noFixVulnIds.length > 0;
-              return (
-                <tr key={`${r.name}@${r.version}`} data-reveal className={`r-${s}`}>
-                  <td data-l="패키지">
-                    {hasMore ? (
-                      <details>
-                        <summary>
-                          <code>{r.name}</code> <span className="ver">{r.version}</span>
-                        </summary>
-                        <Detail r={r} />
-                      </details>
-                    ) : (
-                      <span className="plain">
-                        <code>{r.name}</code> <span className="ver">{r.version}</span>
-                      </span>
-                    )}
-                    {showSources && r.sources?.length ? <span className="srcs">{r.sources.join(" · ")}</span> : null}
-                  </td>
-                  <td data-l="상태">
-                    <span className={`badge b-${s}`}>{STATE_LABEL[s]}</span>
-                  </td>
-                  <td data-l="심각도" className="num">
-                    {r.maxScore ?? "-"}
-                  </td>
-                  <td data-l="권장 버전">{recommendText(r)}</td>
-                  <td data-l="latest">{r.latest ?? "-"}</td>
-                  {statusOf && <td data-l="점검 상태">{statusOf(r) ?? "-"}</td>}
-                </tr>
-              );
-            })}
+            {shown.map((r) => (
+              <Row key={`${r.name}@${r.version}`} r={r} status={statusOf ? (statusOf(r) ?? "-") : undefined} showSources={showSources} />
+            ))}
           </tbody>
         </table>
       </div>
       {shown.length === 0 && <p className="empty">조건에 맞는 패키지가 없습니다.</p>}
     </div>
+  );
+}
+
+interface RowProps {
+  r: PackageResult;
+  /** 점검 상태. undefined 면 그 칸이 없는 표 */
+  status?: string;
+  showSources?: boolean;
+}
+
+/** 패키지 한 줄. 펼친 상세는 이름 칸에 갇히지 않게 표 전체 폭의 다음 줄에 둔다 */
+function Row({ r, status, showSources }: RowProps) {
+  const [open, setOpen] = useState(false);
+  const detailId = useId();
+  const s = stateOf(r);
+  const hasMore = r.vulns.length > 0 || r.failureReasons.length > 0 || !!r.deprecated || r.noFixVulnIds.length > 0;
+  const rec = recommendText(r);
+  const name = (
+    <span className="pkg-n">
+      <code>{r.name}</code> <span className="ver">{r.version}</span>
+    </span>
+  );
+  return (
+    <>
+      <tr data-reveal className={`r-${s} ${open ? "open" : ""}`}>
+        <td data-l="패키지" className="c-pkg">
+          {hasMore ? (
+            <button type="button" className="pkg" aria-expanded={open} aria-controls={open ? detailId : undefined} onClick={() => setOpen(!open)}>
+              {name}
+            </button>
+          ) : (
+            <span className="pkg">{name}</span>
+          )}
+          {showSources && r.sources?.length ? <span className="srcs">{r.sources.join(" · ")}</span> : null}
+        </td>
+        <td data-l="상태">
+          <span className={`badge b-${s}`}>{STATE_LABEL[s]}</span>
+        </td>
+        <td data-l="심각도" className="num">
+          {r.maxScore ?? "-"}
+        </td>
+        <td data-l="권장 버전">
+          {rec.text}
+          {rec.note && <span className="rec-note"> ({rec.note})</span>}
+          {r.latest && r.latest !== rec.text && <span className="in-latest">latest {r.latest}</span>}
+        </td>
+        <td data-l="latest" className="c-latest">
+          {r.latest ?? "-"}
+        </td>
+        {status !== undefined && (
+          <td data-l="점검 상태" className="c-status">
+            {status}
+          </td>
+        )}
+      </tr>
+      {open && (
+        <tr id={detailId} className={`detail-row r-${s}`}>
+          <td colSpan={status !== undefined ? 5 : 4}>
+            <Detail r={r} />
+          </td>
+          {/* 좁은 표에서 latest 칸을 숨길 때 칸 수가 어긋나지 않게 같은 칸을 비워 둔다 */}
+          <td className="c-latest" />
+        </tr>
+      )}
+    </>
   );
 }
 

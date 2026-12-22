@@ -167,6 +167,24 @@ export const updateProjectRoute = createRoute({
   },
 });
 
+export const testMailRoute = createRoute({
+  method: "post",
+  path: "/api/projects/{id}/test-mail",
+  tags: ["Projects"],
+  security: bearer,
+  description: "알림을 받는 본인 주소로 테스트 메일을 보낸다 (사용자당 10분에 3통)",
+  request: { params: ProjectIdParamSchema },
+  responses: {
+    200: json(z.object({ to: z.string() }), "보낸 주소"),
+    400: err("알림이 꺼져 있음, id 형식 오류"),
+    401: err("로그인 필요"),
+    404: err("없거나 남의 프로젝트"),
+    429: err("10분에 3통 초과. Retry-After 헤더 참고"),
+    502: err("메일 서비스가 발송하지 못함 (이유를 문장으로 준다)"),
+    503: err("메일 발송 서비스가 설정되지 않음"),
+  },
+});
+
 export const listReportsRoute = createRoute({
   method: "get",
   path: "/api/projects/{id}/reports",

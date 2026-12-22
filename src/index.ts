@@ -4,7 +4,7 @@ import { MemoryRepo } from "./db/memoryRepo";
 import { PgRepo } from "./db/pgRepo";
 import type { Repo } from "./db/repo";
 import { ImmediateDigestPolicy } from "./report/policy";
-import { mailAdapterFromEnv } from "./report/resend";
+import { mailAdapterFromEnv } from "./report/mail";
 
 const env = process.env;
 
@@ -21,9 +21,9 @@ const authenticate =
 if (!authenticate) console.warn("[warn] SUPABASE_URL/SUPABASE_ANON_KEY 가 없어 회원 기능이 꺼집니다.");
 if (!env.COLLECT_TOKEN) console.warn("[warn] COLLECT_TOKEN 이 없어 /api/collect 는 모두 거부됩니다.");
 
-// 메일: RESEND_API_KEY 와 MAIL_FROM 이 있을 때만 보낸다. 없으면 보고 기록만 쌓인다.
+// 메일: Gmail(GMAIL_*) 또는 Resend(RESEND_API_KEY) 설정과 MAIL_FROM 이 있을 때만 보낸다. 없으면 보고 기록만 쌓인다.
 const mailAdapter = mailAdapterFromEnv(env);
-if (!mailAdapter) console.warn("[warn] RESEND_API_KEY/MAIL_FROM 이 없어 보고 메일을 보내지 않습니다 (기록만 남깁니다).");
+if (!mailAdapter) console.warn("[warn] 메일 설정(GMAIL_* 또는 RESEND_API_KEY, MAIL_FROM)이 없어 보고 메일을 보내지 않습니다 (기록만 남깁니다).");
 // 보고 방식 기본값: 수집할 때마다 받는 사람별로 묶어 바로 보낸다
 const reportPolicy = new ImmediateDigestPolicy(env.WEB_BASE_URL ?? null);
 

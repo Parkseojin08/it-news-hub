@@ -27,11 +27,3 @@ export class ResendAdapter implements MailAdapter {
     }
   }
 }
-
-/** 키나 발신 주소가 없으면 null: 보고 기록은 쌓이고 보내지 않는다 */
-export function mailAdapterFromEnv(env: Record<string, string | undefined>, fetchFn?: FetchLike): MailAdapter | null {
-  const key = env.RESEND_API_KEY?.trim();
-  const from = env.MAIL_FROM?.trim();
-  if (!key || !from) return null;
-  return new ResendAdapter(key, from, fetchFn);
-}

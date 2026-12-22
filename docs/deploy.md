@@ -24,7 +24,7 @@
 
 아직 없는 값 (비밀값이라 사용자가 넣는다):
 
-- Render API `RESEND_API_KEY`, `MAIL_FROM` (메일 보고). `GITHUB_API_TOKEN` 은 만료일(발급 후 약 1년)에 다시 발급해 바꾼다
+- Render API `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `MAIL_FROM` (메일 보고, 7 참고). `GITHUB_API_TOKEN` 은 만료일(발급 후 약 1년)에 다시 발급해 바꾼다
 
 GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `https://nznqkaxpbmpmfyjxqcih.supabase.co/auth/v1/callback`), Supabase GitHub 공급자 켬, Site URL `https://it-news-hub-pi.vercel.app`, Redirect URL `https://it-news-hub-pi.vercel.app/**`. `/auth/v1/authorize?provider=github` 가 GitHub 로 302 이동하는 것까지 확인.
 
@@ -36,7 +36,7 @@ GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `htt
 | 빌드 명령 | `bun install` |
 | 시작 명령 | `bun src/index.ts` |
 | 루트 디렉터리 | 저장소 루트 |
-| 환경 변수 | `.env.example` 의 이름 (DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY, COLLECT_TOKEN, RSSHUB_BASE_URL, WEB_ORIGIN, RESEND_API_KEY, MAIL_FROM, WEB_BASE_URL, 선택 GITHUB_API_TOKEN) |
+| 환경 변수 | `.env.example` 의 이름 (DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY, COLLECT_TOKEN, RSSHUB_BASE_URL, WEB_ORIGIN, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN, MAIL_FROM, WEB_BASE_URL, 선택 GITHUB_API_TOKEN) |
 
 - Bun: Render 네이티브 런타임이 Bun 을 지원한다. 버전은 저장소 루트의 `.bun-version`(1.4.5)으로 고정했다. `BUN_VERSION` 환경 변수를 넣으면 그 값이 우선한다 (docs/verification.md).
 - 무료 서비스는 15분 동안 요청이 없으면 잠들고, 깨우는 데 약 1분 걸린다. 수집 워크플로는 시간 초과 300초 + 1회 재시도다.
@@ -79,11 +79,22 @@ GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `htt
 
 ## 7. 메일 보고
 
-- 서비스: Resend HTTP API (Render 무료는 SMTP 포트가 막혀 있다).
-- 사용자가 할 일: Resend 계정에서 발신 도메인을 인증하고 API 키를 만든 뒤, Render 환경 변수에 `RESEND_API_KEY`, `MAIL_FROM`(인증한 도메인의 주소), `WEB_BASE_URL`(웹 주소)을 넣는다.
-- 둘 중 하나라도 없으면 메일을 보내지 않고 `report_log` 에 pending 으로만 남긴다. 키를 넣은 뒤에는 7일 이내 기록만 보낸다.
-- 보고 방식: 수집할 때마다 받는 사람별로 한 통에 묶어 보낸다 (`src/report/policy.ts`). 실패하면 다음 수집 때 한 번 더 보낸다.
-- 무료 한도: 하루 100통, 월 3,000통.
+- Render 무료는 SMTP 포트가 막혀 있어 HTTPS API 로 보낸다. **메일 전용 Gmail 계정 + Gmail API** 를 쓴다 (D-40). `GMAIL_*` 값이 없고 `RESEND_API_KEY` 가 있으면 Resend 로 보낸다.
+- 설정이 없으면 메일을 보내지 않고 `report_log` 에 pending 으로만 남긴다. 설정한 뒤에는 7일 이내 기록만 보낸다.
+- 보고 방식: 수집할 때마다 받는 사람별로 한 통에 묶어 보낸다 (`src/report/policy.ts`). 실패하면 다음 수집 때 한 번 더 보낸다. 연결 끊김·한도 초과처럼 설정 쪽 오류는 시도 횟수를 쓰지 않고 풀릴 때까지 남겨 둔다.
+- 확인: 내 프로젝트 → 메일 알림 → "테스트 메일 보내기" (본인 주소로만, 10분에 3통).
+
+**사용자가 할 일** (비밀값은 본인만 다룬다)
+
+1. 메일 전용 Google 계정을 만들고 2단계 인증을 켠다.
+2. 그 계정으로 [Google Cloud](https://console.cloud.google.com/) 에서 프로젝트를 만들고 Gmail API 를 켠다.
+3. Google Auth Platform 을 시작한다: 앱 이름, 대상 "외부". 데이터 액세스에 `https://www.googleapis.com/auth/gmail.send` 를 추가한다.
+4. 대상(Audience)에서 "앱 게시"를 눌러 **프로덕션**으로 바꾼다. "테스트" 상태에서 받은 갱신 토큰은 7일 뒤에 끊긴다.
+5. 클라이언트에서 "데스크톱 앱" OAuth 클라이언트를 만들고 JSON 을 내려받는다.
+6. `node scripts/gmail-connect.mjs <JSON 경로>` 를 실행하고 전용 계정으로 허용한다. 환경 변수 4개가 클립보드에 들어간다 (화면에는 찍지 않는다).
+7. Render → Environment → Edit → Add variable → Import from .env 에 붙여 넣고 저장한다. 내려받은 JSON 은 지운다.
+
+연결은 전용 계정의 비밀번호를 바꾸거나, 권한을 취소하거나, 6개월 동안 쓰지 않으면 끊긴다. 끊기면 6번부터 다시 한다. 개인 Gmail 의 하루 발송 한도는 500통이다.
 
 ## 8. GitHub 레포 연결 (GitHub App)
 

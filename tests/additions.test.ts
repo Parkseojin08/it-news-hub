@@ -3,7 +3,8 @@ import { createApp } from "../src/app";
 import { MemoryRepo } from "../src/db/memoryRepo";
 import type { ReportRecord } from "../src/db/repo";
 import { ImmediateDigestPolicy } from "../src/report/policy";
-import { mailAdapterFromEnv, ResendAdapter } from "../src/report/resend";
+import { mailAdapterFromEnv } from "../src/report/mail";
+import { ResendAdapter } from "../src/report/resend";
 import { sendPendingReports } from "../src/report/reporter";
 import type { FeedItem } from "../src/types";
 import { json, mockFetch } from "./helpers";
@@ -149,8 +150,10 @@ describe("보고 방식 기본값과 메일 어댑터", () => {
 
   test("어댑터 + 기본 방식으로 수집 때 발송: 성공은 sent, 실패는 다음에 한 번 더", async () => {
     const repo = new MemoryRepo();
-    for (const [i, to] of [[1, "a@x.io"], [2, "b@x.io"]] as const)
-      await repo.createReport({ projectId: "p", packageName: `pkg${i}`, dedupKey: `k${i}`, toEmail: to, payload: rec(i, to, "p", `pkg${i}`).payload });
+    for (const [i, to] of [[1, "a@x.io"], [2, "b@x.io"]] as const) {
+      const p = await repo.createProject({ userId: `u${i}`, name: "p", notifyEmail: to });
+      await repo.createReport({ projectId: p.id, packageName: `pkg${i}`, dedupKey: `k${i}`, toEmail: to, payload: rec(i, to, "p", `pkg${i}`).payload });
+    }
     const sent: string[] = [];
     const adapter = { send: async (m: { to: string }) => { if (m.to === "b@x.io") throw new Error("422"); sent.push(m.to); } };
     const policy = new ImmediateDigestPolicy();
@@ -171,7 +174,7 @@ describe("API 문서 (RSSHub 와 같은 구성: /openapi.json + /reference)", ()
     expect(Object.keys(r.body.paths).sort()).toEqual([
       "/api/collect", "/api/feed", "/api/github", "/api/github/link", "/api/github/lockfiles", "/api/github/repos", "/api/health",
       "/api/projects", "/api/projects/from-repo", "/api/projects/{id}", "/api/projects/{id}/lockfile", "/api/projects/{id}/recheck",
-      "/api/projects/{id}/repo", "/api/projects/{id}/reports", "/api/projects/{id}/sync", "/api/scan", "/api/scan/lockfile", "/api/sources",
+      "/api/projects/{id}/repo", "/api/projects/{id}/reports", "/api/projects/{id}/sync", "/api/projects/{id}/test-mail", "/api/scan", "/api/scan/lockfile", "/api/sources",
     ]);
     expect(Object.keys(r.body.paths["/api/projects/{id}"]).sort()).toEqual(["delete", "get", "patch"]);
     expect(Object.keys(r.body.paths["/api/projects/{id}/repo"]).sort()).toEqual(["delete", "put"]);

@@ -4,3 +4,5 @@ dist/
 .env.*
 !.env.example
 web/.env
+# Google OAuth 클라이언트 JSON (비밀값)
+client_secret*.json

@@ -13,7 +13,8 @@ import { GitHubApp, GitHubError, githubAppConfigFromEnv, githubErrorMessage, isL
 import { parseLockfile, validatePackageList } from "./lockfile";
 import { pushTouches, syncProjectRepo } from "./repoSync";
 import { saveProjectLock } from "./projects";
-import type { MailAdapter, ReportPolicy } from "./report/interfaces";
+import { MailError, type MailAdapter, type ReportPolicy } from "./report/interfaces";
+import { testMail } from "./report/policy";
 import { clientKey, RateLimiter, Semaphore } from "./rateLimit";
 import { scanPackages } from "./scan";
 import { advisoryTitleKo } from "./titleKo";
@@ -82,7 +83,7 @@ export function createApp(deps: AppDeps) {
   // WEB_ORIGIN 이 없으면 로컬 개발에서만 모든 출처를 허용한다. 운영(Render·NODE_ENV=production)에서는 닫는다 (리뷰 LOW)
   const production = deps.env.NODE_ENV === "production" || deps.env.RENDER === "true";
   if (production && origins.length === 0) console.warn("[warn] WEB_ORIGIN 이 없어 브라우저 교차 출처 요청을 모두 막습니다.");
-  app.use("/api/*", cors({ origin: origins.length ? origins : production ? () => null : "*", allowHeaders: ["authorization", "content-type"], allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"] }));
+  app.use("/api/*", cors({ origin: origins.length ? origins : production ? () => null : "*", allowHeaders: ["authorization", "content-type"], allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] }));
   app.use("/api/*", bodyLimit({ maxSize: 15 * 1024 * 1024, onError: (c) => c.json({ error: "파일이 너무 큽니다 (15MB 이하)" }, 413) }));
 
   // 토큰 검증 결과를 짧게(60초) 캐시한다. 요청마다 Supabase Auth 를 부르지 않게 (리뷰 LOW)
@@ -379,6 +380,28 @@ export function createApp(deps: AppDeps) {
     return send(c, { project });
   });
 
+  // 테스트 메일: 알림을 받는 본인 주소로만 보낸다. 발송 한도를 쓰므로 사용자당 10분에 3통
+  const testMailLimiter = new RateLimiter({ limit: 3, windowMs: 600_000 });
+  app.openapi(R.testMailRoute, async (c) => {
+    const r = await ownProject(c);
+    if (r.err) return r.err as never;
+    if (!deps.mailAdapter) return send(c, { error: "서버에 메일 발송 서비스가 설정되지 않았습니다" }, 503);
+    const to = r.project!.notifyEmail;
+    if (!to) return send(c, { error: "메일 알림이 꺼져 있습니다. 먼저 알림을 켜세요" }, 400);
+    const wait = testMailLimiter.check(requireUser(c)!.id);
+    if (wait !== null) {
+      c.header("Retry-After", String(wait));
+      return send(c, { error: `테스트 메일은 10분에 3통까지 보낼 수 있습니다. ${Math.ceil(wait / 60)}분 뒤에 다시 시도해 주세요` }, 429);
+    }
+    try {
+      await deps.mailAdapter.send(testMail(to, r.project!.name, deps.env.WEB_BASE_URL ?? null));
+    } catch (e) {
+      console.error("[test-mail]", (e as Error).message);
+      return send(c, { error: e instanceof MailError ? e.message : "메일 서비스가 발송하지 못했습니다. 잠시 뒤에 다시 시도해 주세요" }, 502);
+    }
+    return send(c, { to });
+  });
+
   // 메일 보고 기록 (알림을 끈 동안 생긴 기록은 보내지 않으므로 off 로 보여 준다)
   app.openapi(R.listReportsRoute, async (c) => {
     const r = await ownProject(c);
@@ -392,7 +415,8 @@ export function createApp(deps: AppDeps) {
         version: x.payload.version,
         vulnIds: x.payload.vulnIds,
         recommended: x.payload.recommended,
-        state: x.toEmail ? x.state : ("off" as const),
+        // 알림을 끈 동안 생긴 기록과, 보내기 전에 알림을 끈 기록은 나가지 않는다
+        state: x.state === "sent" || (x.toEmail && r.project!.notifyEmail) ? x.state : ("off" as const),
         attempts: x.attempts,
         createdAt: x.createdAt,
         sentAt: x.sentAt,

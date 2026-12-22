@@ -1,5 +1,5 @@
 import type { ReportRecord } from "../db/repo";
-import type { ReportBatch, ReportPolicy } from "./interfaces";
+import type { MailMessage, ReportBatch, ReportPolicy } from "./interfaces";
 
 /**
  * 기본 보고 방식: 수집할 때마다, 보내지 않은 기록을 받는 사람별로 한 통에 묶어 바로 보낸다.
@@ -34,6 +34,13 @@ export class ImmediateDigestPolicy implements ReportPolicy {
         return { recordIds: sorted.map((r) => r.id), message: { to, subject: subjectFor(sorted), text: textFor(sorted, this.webBaseUrl) } };
       });
   }
+}
+
+/** 설정이 맞는지 확인하는 메일. 받는 사람은 알림을 켠 본인이다 */
+export function testMail(to: string, projectName: string, webBaseUrl: string | null): MailMessage {
+  const lines = ["메일 알림이 연결됐습니다.", "", `"${projectName}" 프로젝트에 해당하는 새 보안 권고가 나오면 이 주소로 알려드립니다.`, "내 프로젝트 화면의 메일 알림에서 끌 수 있습니다."];
+  if (webBaseUrl) lines.push("", webBaseUrl.replace(/\/+$/, ""));
+  return { to, subject: "[IT News Hub] 메일 알림 테스트", text: lines.join("\n") };
 }
 
 function subjectFor(list: ReportRecord[]): string {

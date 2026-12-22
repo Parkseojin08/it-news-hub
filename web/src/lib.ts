@@ -65,9 +65,10 @@ export function friendlyError(kind: FailKind, status = 0, serverMsg?: string): s
   if (kind === "network") return "서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 잠시 뒤 다시 시도하세요.";
   if (kind === "timeout") return "서버 응답이 너무 늦습니다. 잠시 뒤 다시 시도하세요.";
   if (status === 401) return "로그인이 만료됐습니다. 다시 로그인하세요.";
+  // 서버가 보낸 이유가 있으면 그대로 보여 준다. 잠든 서버 앞단의 502·503 에는 {error} 가 없다
+  if (serverMsg) return serverMsg;
   if (status === 502 || status === 503 || status === 504)
     return "서버가 잠시 응답하지 않습니다. 쉬던 서버가 깨어나는 중일 수 있으니 1분쯤 뒤 다시 시도하세요.";
-  if (serverMsg) return serverMsg;
   if (status === 429) return "요청이 많아 잠시 막혔습니다. 1분쯤 뒤 다시 시도하세요.";
   return `요청을 처리하지 못했습니다 (${status}).`;
 }

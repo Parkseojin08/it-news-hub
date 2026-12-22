@@ -13,7 +13,7 @@
 | `src/api/` | 라우트·스키마 정의 (OpenAPI 문서 자동 생성) |
 | `src/db/` | 저장소 인터페이스, PostgreSQL 구현(`pgRepo`), 메모리 구현(`memoryRepo`) |
 | `src/collectors/` | 출처별 수집기 (GitHub Advisory, HN, GeekNews, CISA KEV, KISA KNVD, OpenAI, Claude Code, RSSHub Anthropic) |
-| `src/report/` | 보고 방식(받는 사람별 묶음)과 메일 어댑터(Resend) |
+| `src/report/` | 보고 방식(받는 사람별 묶음)과 메일 어댑터(Gmail API, Resend) |
 | `web/` | 웹 (React 19, Vite, TypeScript) |
 | `config/` | 출처 목록·주기(`sources.json`), 영역 분류(`classification.json`) |
 | `migrations/` | PostgreSQL 마이그레이션 |

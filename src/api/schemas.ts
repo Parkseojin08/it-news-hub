@@ -278,7 +278,7 @@ export const ReportListResponseSchema = z
         version: z.string(),
         vulnIds: z.array(z.string()),
         recommended: z.string().nullable(),
-        state: z.enum(["pending", "sent", "failed", "off"]).openapi({ description: "off: 알림을 끈 상태에서 생긴 기록 (보내지 않음)" }),
+        state: z.enum(["pending", "sent", "failed", "off"]).openapi({ description: "off: 알림을 끈 동안 생겼거나 보내기 전에 알림을 꺼서 나가지 않는 기록" }),
         attempts: z.number(),
         createdAt: z.string(),
         sentAt: z.string().nullable(),

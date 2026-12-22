@@ -93,7 +93,7 @@ describe("새 권고 대조와 보고 (T-23, T-24)", () => {
   });
 
   test("발송 실패 → 다음 수집 때 한 번 더 → 그 뒤로는 시도하지 않음. 성공한 것은 다시 보내지 않음", async () => {
-    const { repo, fetch } = await setup();
+    const { repo, p, fetch } = await setup();
     await runCollection({ repo, fetch, env: { GITHUB_API_TOKEN: "t" }, sources: SRC });
     const policy: ReportPolicy = {
       plan: (records) => records.map((r) => ({ recordIds: [r.id], message: { to: r.toEmail!, subject: "s", text: "t" } })),
@@ -108,7 +108,7 @@ describe("새 권고 대조와 보고 (T-23, T-24)", () => {
     expect(repo.reports[0]!.attempts).toBe(2);
 
     // 새 기록은 한 번 성공하면 다시 보내지 않는다
-    const rec = await repo.createReport({ projectId: "x", packageName: "z", dedupKey: "k2", toEmail: "a@b.c", payload: { projectName: "x", packageName: "z", version: "1", vulnIds: [], recommended: null } });
+    const rec = await repo.createReport({ projectId: p.id, packageName: "z", dedupKey: "k2", toEmail: "a@b.c", payload: { projectName: "x", packageName: "z", version: "1", vulnIds: [], recommended: null } });
     expect(await repo.createReport({ ...rec!, dedupKey: "k2" })).toBeNull(); // 같은 내용은 기록되지 않음
     let ok = 0;
     const good = { send: async () => { ok++; } };

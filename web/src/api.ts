@@ -69,6 +69,7 @@ export const api = {
   deleteProject: (id: string) => call<void>(`/api/projects/${id}`, { method: "DELETE" }),
   updateProject: (id: string, patch: { name?: string; notify?: boolean }) =>
     call<{ project: ProjectSummary }>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  testMail: (id: string) => call<{ to: string }>(`/api/projects/${id}/test-mail`, { method: "POST" }),
   reports: (id: string) => call<ReportList>(`/api/projects/${id}/reports`),
   // GitHub 레포 연결
   github: () => call<GithubStatus>("/api/github"),

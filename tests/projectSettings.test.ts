@@ -2,20 +2,21 @@
 import { describe, expect, test } from "bun:test";
 import { createApp } from "../src/app";
 import { MemoryRepo } from "../src/db/memoryRepo";
+import { MailError, type MailMessage } from "../src/report/interfaces";
 import { mockFetch, npmDoc, npmRoute, osvRoute } from "./helpers";
 
 const lock = JSON.stringify({ name: "app", lockfileVersion: 3, packages: { "": { name: "app" }, "node_modules/b": { version: "2.0.0" } } });
 const USER = "11111111-1111-1111-1111-111111111111";
 
-function setup(opts: { email?: string | null; mail?: boolean } = {}) {
+function setup(opts: { email?: string | null; mail?: boolean; send?: (m: MailMessage) => Promise<void> } = {}) {
   const repo = new MemoryRepo();
   const app = createApp({
     repo,
     fetch: mockFetch(osvRoute({}, {}), npmRoute({ b: npmDoc(["2.0.0"], "2.0.0") })),
-    env: {},
+    env: { WEB_ORIGIN: "https://web.example" },
     authenticate: async (t) =>
       t === "good" ? { id: USER, email: opts.email === undefined ? "dev@example.com" : opts.email } : t === "other" ? { id: "22222222-2222-2222-2222-222222222222", email: "o@example.com" } : null,
-    mailAdapter: opts.mail ? { send: async () => {} } : null,
+    mailAdapter: opts.mail ? { send: opts.send ?? (async () => {}) } : null,
     reportPolicy: opts.mail ? { plan: () => [] } : null,
   });
   const call = (method: string, path: string, body?: unknown, token = "good") =>
@@ -26,7 +27,7 @@ function setup(opts: { email?: string | null; mail?: boolean } = {}) {
         body: body ? JSON.stringify(body) : undefined,
       }),
     );
-  return { repo, call };
+  return { repo, app, call };
 }
 
 async function make(s: ReturnType<typeof setup>) {
@@ -63,6 +64,63 @@ describe("PATCH /api/projects/{id}", () => {
   });
 });
 
+describe("브라우저 사전 요청 (B-01)", () => {
+  test("웹이 쓰는 메서드를 모두 허용한다", async () => {
+    const { app } = setup();
+    for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+      const r = await app.fetch(
+        new Request("http://local/api/projects/x", {
+          method: "OPTIONS",
+          headers: { origin: "https://web.example", "access-control-request-method": method, "access-control-request-headers": "authorization,content-type" },
+        }),
+      );
+      expect(r.headers.get("access-control-allow-origin")).toBe("https://web.example");
+      expect(r.headers.get("access-control-allow-methods")!.split(",").map((s) => s.trim())).toContain(method);
+    }
+  });
+});
+
+describe("POST /api/projects/{id}/test-mail", () => {
+  test("알림을 받는 본인 주소로만 보낸다. 10분에 3통까지", async () => {
+    const mails: MailMessage[] = [];
+    const s = setup({ mail: true, send: async (m) => void mails.push(m) });
+    const id = await make(s);
+    const r = await s.call("POST", `/api/projects/${id}/test-mail`);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ to: "dev@example.com" });
+    expect(mails).toHaveLength(1);
+    expect(mails[0]).toMatchObject({ to: "dev@example.com", subject: "[IT News Hub] 메일 알림 테스트" });
+    expect((await s.call("POST", `/api/projects/${id}/test-mail`, undefined, "other")).status).toBe(404);
+    expect((await s.call("POST", `/api/projects/${id}/test-mail`, undefined, "bad")).status).toBe(401);
+    await s.call("POST", `/api/projects/${id}/test-mail`);
+    await s.call("POST", `/api/projects/${id}/test-mail`);
+    const over = await s.call("POST", `/api/projects/${id}/test-mail`);
+    expect(over.status).toBe(429);
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(mails).toHaveLength(3);
+  });
+
+  test("알림이 꺼져 있으면 400, 설정이 없으면 503, 발송 실패는 이유만 502 로 준다", async () => {
+    const off = setup({ mail: true });
+    const id = await make(off);
+    await off.call("PATCH", `/api/projects/${id}`, { notify: false });
+    expect((await off.call("POST", `/api/projects/${id}/test-mail`)).status).toBe(400);
+
+    const none = setup();
+    expect((await none.call("POST", `/api/projects/${await make(none)}/test-mail`)).status).toBe(503);
+
+    for (const [err, shown] of [
+      [new MailError("Gmail 연결이 끊겼습니다", true), "Gmail 연결이 끊겼습니다"],
+      [new Error("secret-token-abc"), "메일 서비스가 발송하지 못했습니다. 잠시 뒤에 다시 시도해 주세요"],
+    ] as const) {
+      const bad = setup({ mail: true, send: async () => { throw err; } });
+      const r = await bad.call("POST", `/api/projects/${await make(bad)}/test-mail`);
+      expect(r.status).toBe(502);
+      expect(await r.json()).toEqual({ error: shown });
+    }
+  });
+});
+
 describe("GET /api/projects/{id}/reports", () => {
   test("최근 것부터, 알림을 끈 동안의 기록은 off, 메일 설정 여부를 함께 준다", async () => {
     const s = setup({ mail: true });
@@ -79,6 +137,10 @@ describe("GET /api/projects/{id}/reports", () => {
       ["2.0.0", "pending"],
     ]);
     expect((await s.call("GET", `/api/projects/${id}/reports`, undefined, "other")).status).toBe(404);
+    // 보내기 전에 알림을 끄면 나가지 않으므로 off 로 보인다
+    await s.call("PATCH", `/api/projects/${id}`, { notify: false });
+    const after = (await (await s.call("GET", `/api/projects/${id}/reports`)).json()) as any;
+    expect(after.reports.map((x: any) => x.state)).toEqual(["off", "off"]);
   });
 
   test("메일 서비스가 없으면 mailConfigured 는 false", async () => {

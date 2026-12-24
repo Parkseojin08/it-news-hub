@@ -35,7 +35,7 @@ GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `htt
 | 루트 디렉터리 | 저장소 루트. 설정은 `vercel.json`, 진입점은 `server.ts` |
 | 런타임 | Bun 1.4 (`bunVersion`), 지역 icn1 (DB 와 같은 서울) |
 | 빌드 명령 | `bun run typecheck && bun test` (실패하면 배포되지 않는다) |
-| 환경 변수 | `.env.example` 의 이름. Production 에만 넣는다. 바꾸면 재배포해야 적용된다 |
+| 환경 변수 | `.env.example` 의 이름. Production 에만 넣는다 (추가할 때 Preview 가 함께 선택되어 있으면 뺀다). 비밀값은 Type 을 Secret 으로 고른다. Config 로 저장하면 "Needs Attention" 표시가 붙고 팀 구성원이 값을 볼 수 있다. 바꾸면 재배포해야 적용된다 |
 
 - 함수는 최대 300초다. 수집은 270초 안에 끝나게 나누고, 못 한 출처는 다음 수집에 맡긴다.
 - 요청·응답 본문은 4.5MB 까지다. 웹이 1MB 넘는 lock 파일을 gzip 으로 보내고, 서버는 15MB 까지만 푼다. 응답은 압축해 흘려보낸다.

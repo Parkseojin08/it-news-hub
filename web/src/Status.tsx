@@ -1,7 +1,7 @@
 // 기다림·오류 표시와 화면 오류 대비
 import { Component, useEffect, useState, type ReactNode } from "react";
 
-/** 기다리는 중. 오래 걸리면 서버가 깨어나는 중일 수 있다고 알려 준다 (무료 서버는 쉬다가 깨어나는 데 1분 가까이 걸린다) */
+/** 기다리는 중. 오래 걸리면 더 걸릴 수 있다고 알려 준다 (패키지가 많으면 1분 가까이 걸린다) */
 export function Busy({ text }: { text: string }) {
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -13,7 +13,7 @@ export function Busy({ text }: { text: string }) {
       <span className="spin" aria-hidden="true" />
       <div>
         <p>{text}</p>
-        {slow && <p className="mut">오래 걸리네요. 서버가 쉬다가 깨어나는 중이면 1분 가까이 걸릴 수 있습니다.</p>}
+        {slow && <p className="mut">조금 더 기다려 주세요. 길면 1분 가까이 걸릴 수 있습니다.</p>}
       </div>
     </div>
   );

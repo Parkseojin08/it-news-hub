@@ -62,14 +62,30 @@ export const tabFromHash = (hash: string): Tab => {
 
 export type FailKind = "network" | "timeout" | "http";
 /** 사용자에게 보여 줄 오류 문장. 서버가 준 한국어 문장이 있으면 그대로 쓴다 */
+/** 이보다 큰 본문은 압축해 보낸다 */
+const GZIP_OVER = 1_000_000;
+/** 서버(Vercel)가 받는 본문 크기 4.5MB 에서 조금 뺀 값. 넘으면 이유 없이 연결 오류로만 보이므로 보내기 전에 막는다 */
+const MAX_SEND = 4_400_000;
+
+/** 큰 lock 파일을 gzip 으로 줄인다. 줄여도 보낼 수 없는 크기면 null */
+export async function packBody(text: string, gzipOver = GZIP_OVER, maxSend = MAX_SEND): Promise<{ body: Blob | string; gzip: boolean } | null> {
+  if (text.length <= gzipOver / 3) return { body: text, gzip: false };
+  const raw = new Blob([text]);
+  if (raw.size <= gzipOver) return { body: text, gzip: false };
+  if (typeof CompressionStream === "undefined") return raw.size <= maxSend ? { body: text, gzip: false } : null;
+  const body = await new Response(raw.stream().pipeThrough(new CompressionStream("gzip"))).blob();
+  return body.size <= maxSend ? { body, gzip: true } : null;
+}
+
 export function friendlyError(kind: FailKind, status = 0, serverMsg?: string): string {
   if (kind === "network") return "서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 잠시 뒤 다시 시도하세요.";
   if (kind === "timeout") return "서버 응답이 너무 늦습니다. 잠시 뒤 다시 시도하세요.";
   if (status === 401) return "로그인이 만료됐습니다. 다시 로그인하세요.";
-  // 서버가 보낸 이유가 있으면 그대로 보여 준다. 잠든 서버 앞단의 502·503 에는 {error} 가 없다
+  // 서버가 보낸 이유가 있으면 그대로 보여 준다. 서버에 닿기 전에 난 502·503 에는 {error} 가 없다
   if (serverMsg) return serverMsg;
   if (status === 502 || status === 503 || status === 504)
-    return "서버가 잠시 응답하지 않습니다. 쉬던 서버가 깨어나는 중일 수 있으니 1분쯤 뒤 다시 시도하세요.";
+    return "서버가 잠시 응답하지 않습니다. 1분쯤 뒤 다시 시도하세요.";
+  if (status === 413) return "파일이 너무 커서 보낼 수 없습니다 (15MB 이하).";
   if (status === 429) return "요청이 많아 잠시 막혔습니다. 1분쯤 뒤 다시 시도하세요.";
   return `요청을 처리하지 못했습니다 (${status}).`;
 }

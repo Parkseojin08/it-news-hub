@@ -1,5 +1,5 @@
 import { createClient, type Session } from "@supabase/supabase-js";
-import { friendlyError, parsePkgList } from "./lib";
+import { friendlyError, packBody, parsePkgList } from "./lib";
 import type { FeedItem, GithubRepo, GithubStatus, PackageFolder, PackageResult, Pkg, ProjectSaveResponse, ProjectSummary, ReportList, SourceInfo } from "./types";
 export type { FeedItem, PackageResult, Pkg, ReportList, SourceInfo, Vuln } from "./types";
 
@@ -18,18 +18,25 @@ export class ApiError extends Error {
 let session: Session | null = null;
 export const setSession = (s: Session | null) => (session = s);
 
-/** 쉬던 서버가 깨어나는 시간(최대 1분 남짓)을 넉넉히 기다린다 */
+/** 패키지가 많은 점검은 1분 가까이 걸릴 수 있어 넉넉히 기다린다 */
 const TIMEOUT_MS = 90_000;
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  if (init.body) headers.set("content-type", "application/json");
+  let body = init.body;
+  if (typeof body === "string") {
+    headers.set("content-type", "application/json");
+    const packed = await packBody(body);
+    if (!packed) throw new ApiError(413, friendlyError("http", 413));
+    body = packed.body;
+    if (packed.gzip) headers.set("content-encoding", "gzip");
+  }
   if (session?.access_token) headers.set("authorization", `Bearer ${session.access_token}`);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   let r: Response;
   try {
-    r = await fetch(`${API}${path}`, { ...init, headers, signal: ctl.signal });
+    r = await fetch(`${API}${path}`, { ...init, body, headers, signal: ctl.signal });
   } catch (e) {
     const timeout = (e as Error).name === "AbortError";
     throw new ApiError(0, friendlyError(timeout ? "timeout" : "network"), timeout ? "timeout" : "network");
@@ -37,9 +44,9 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
     clearTimeout(timer);
   }
   if (r.status === 204) return undefined as T;
-  const body = (await r.json().catch(() => ({}))) as { error?: string; code?: string };
-  if (!r.ok) throw new ApiError(r.status, friendlyError("http", r.status, body.error), body.code);
-  return body as T;
+  const out = (await r.json().catch(() => ({}))) as { error?: string; code?: string };
+  if (!r.ok) throw new ApiError(r.status, friendlyError("http", r.status, out.error), out.code);
+  return out as T;
 }
 
 export const api = {

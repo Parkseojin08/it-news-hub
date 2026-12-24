@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { friendlyError, parsePkgList, safeHref, sortLikeServer, stateOf, tabFromHash } from "./lib";
+import { friendlyError, packBody, parsePkgList, safeHref, sortLikeServer, stateOf, tabFromHash } from "./lib";
 import type { PackageResult } from "./types";
 
 const r = (name: string, version: string, over: Partial<PackageResult> = {}): PackageResult => ({
@@ -60,11 +60,29 @@ describe("tabFromHash", () => {
   });
 });
 
+describe("packBody", () => {
+  test("작은 본문은 그대로, 큰 본문은 gzip 으로 줄이고 풀면 원문과 같다", async () => {
+    expect(await packBody("작은 본문")).toEqual({ body: "작은 본문", gzip: false });
+    const big = JSON.stringify({ content: "가나다 lock ".repeat(200_000) });
+    const out = (await packBody(big))!;
+    expect(out.gzip).toBe(true);
+    expect((out.body as Blob).size).toBeLessThan(100_000);
+    const back = await new Response((out.body as Blob).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    expect(back).toBe(big);
+  });
+
+  test("줄여도 서버가 받는 크기를 넘으면 null", async () => {
+    const noise = Array.from({ length: 5000 }, (_, i) => String(Math.sin(i + 1))).join("");
+    expect(await packBody(noise, 1000, 2000)).toBeNull();
+  });
+});
+
 describe("friendlyError", () => {
-  test("연결 실패·시간 초과·서버 깨어나는 중은 한국어 안내, 서버 문장은 그대로", () => {
+  test("연결 실패·시간 초과·응답 없음은 한국어 안내, 서버 문장은 그대로", () => {
     expect(friendlyError("network")).toContain("연결하지 못했습니다");
     expect(friendlyError("timeout")).toContain("너무 늦습니다");
-    expect(friendlyError("http", 503)).toContain("깨어나는 중");
+    expect(friendlyError("http", 503)).toContain("응답하지 않습니다");
+    expect(friendlyError("http", 413)).toContain("너무 커서");
     expect(friendlyError("http", 502, "Gmail 연결이 끊겼습니다")).toBe("Gmail 연결이 끊겼습니다");
     expect(friendlyError("http", 401, "x")).toContain("다시 로그인");
     expect(friendlyError("http", 429, "요청이 너무 많습니다. 30초 뒤에 다시 시도해 주세요")).toBe("요청이 너무 많습니다. 30초 뒤에 다시 시도해 주세요");

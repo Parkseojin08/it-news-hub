@@ -21,6 +21,10 @@ export interface CollectDeps {
   kevMinEntries?: number;
   /** 잠든 출처를 깨운 뒤 다시 시도하기까지 기다리는 시간 (기본 45초) */
   retryDelayMs?: number;
+  /** 출처 요청 하나의 시간 제한 (기본 30초) */
+  timeoutMs?: number;
+  /** 깨운 뒤 다시 하는 요청의 시간 제한 (기본 60초) */
+  retryTimeoutMs?: number;
   /** 출처 ID 를 지정하면 주기와 상관없이 그 출처만 실행 */
   only?: string[];
   /** 있으면 연결된 레포의 lock 파일이 바뀌었는지 확인한다 (웹훅을 놓친 경우 대비) */
@@ -54,17 +58,18 @@ export interface CollectSummary {
 /**
  * 잠든 무료 서비스(Render 의 RSSHub 등)는 첫 요청에 502·503·504 를 주거나 시간 초과가 난다.
  * 그 첫 요청이 서비스를 깨우므로 잠시 기다렸다 한 번 더 시도한다. 다른 오류와, 기다릴 시간이 남지 않은 때는 바로 실패로 둔다.
+ * 두 번째에는 fn 에 true 를 넘긴다. 깨는 데 1분을 넘길 때가 있어 부르는 쪽이 더 오래 기다리게 할 수 있다.
  */
-export async function runWithWakeRetry<T>(fn: () => Promise<T>, delayMs: number, leftMs: () => number = () => Infinity): Promise<T> {
+export async function runWithWakeRetry<T>(fn: (woken: boolean) => Promise<T>, delayMs: number, leftMs: () => number = () => Infinity): Promise<T> {
   try {
-    return await fn();
+    return await fn(false);
   } catch (e) {
     const status = e instanceof HttpError ? e.status : null;
     const msg = (e as Error).message ?? "";
     const wakeable = status === 502 || status === 503 || status === 504 || /시간 초과|abort/i.test(msg);
     if (!wakeable || leftMs() <= delayMs) throw e;
     await new Promise((r) => setTimeout(r, delayMs));
-    return fn();
+    return fn(true);
   }
 }
 
@@ -103,7 +108,9 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
     env: deps.env,
     hackerNewsTopN: deps.hackerNewsTopN ?? sourcesConfig.hackerNewsTopN,
     kevMinEntries: deps.kevMinEntries,
+    timeoutMs: deps.timeoutMs,
   };
+  const wokenCtx = { ...ctx, timeoutMs: deps.retryTimeoutMs ?? 60_000 };
   const began = Date.now();
   const leftFor = (share: number) => () => (deps.budgetMs === undefined ? Infinity : began + deps.budgetMs * share - Date.now());
   const sourceLeft = leftFor(SOURCE_SHARE);
@@ -130,7 +137,7 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
     }
     const at = new Date().toISOString();
     try {
-      const out = await within(runWithWakeRetry(() => runCollector(src, ctx), deps.retryDelayMs ?? 45_000, sourceLeft), sourceLeft());
+      const out = await within(runWithWakeRetry((woken) => runCollector(src, woken ? wokenCtx : ctx), deps.retryDelayMs ?? 45_000, sourceLeft), sourceLeft());
       if (out.kev) await deps.repo.replaceKev(out.kev);
       // 패키지가 있는 새 권고는 저장할 때 "대조 대기"가 된다 (matchPendingAdvisories)
       const inserted = await deps.repo.insertFeedItems(out.items);

@@ -112,6 +112,20 @@ describe("수집 시간 제한", () => {
     expect(n).toBe(1);
   });
 
+  test("늦게 깨는 출처는 다시 할 때 더 오래 기다린다", async () => {
+    const run = (retryTimeoutMs: number) => {
+      let n = 0;
+      const f = mockFetch(async () => {
+        if (n++ === 0) return new Response("", { status: 502 });
+        await new Promise((r) => setTimeout(r, 150)); // 깨는 중이라 첫 요청의 제한 시간보다 늦게 답한다
+        return text(fixtureText("geeknews.atom.xml"));
+      });
+      return runCollection({ repo: new MemoryRepo(), fetch: f, env: {}, sources: [feed("sleepy")], retryDelayMs: 1, timeoutMs: 50, retryTimeoutMs });
+    };
+    expect((await run(50)).sources[0]!.status).toBe("failed");
+    expect((await run(2000)).sources[0]!.status).toBe("ok");
+  });
+
   test("시간이 없으면 레포 확인을 새로 시작하지 않는다", async () => {
     const repo = new MemoryRepo();
     const p = await repo.createProject({ userId: "u", name: "p", notifyEmail: null });

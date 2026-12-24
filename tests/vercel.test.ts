@@ -75,6 +75,21 @@ describe("Vercel 에서 실행", () => {
     expect((await call("5.5.5.2")).status).toBe(429);
   });
 
+  test("접속 주소별 전체 요청 수를 넘으면 토큰을 검증하지 않고 429", async () => {
+    let authCalls = 0;
+    const app = make({ env: { VERCEL: "1", API_RATE_PER_MIN: "2" }, authenticate: async () => (authCalls++, null) });
+    const call = (ip: string, n: number) => app.fetch(new Request("http://x/api/feed", { headers: { "x-real-ip": ip, authorization: `Bearer t${n}` } }));
+    expect((await call("7.7.7.1", 1)).status).toBe(200);
+    expect((await call("7.7.7.1", 2)).status).toBe(200);
+    const third = await call("7.7.7.1", 3);
+    expect(third.status).toBe(429);
+    expect(third.headers.get("retry-after")).toBeTruthy();
+    expect(authCalls).toBe(2);
+    expect((await call("7.7.7.2", 4)).status).toBe(200);
+    // 수집은 토큰으로 따로 지키므로 세지 않는다
+    expect((await app.fetch(new Request("http://x/api/collect", { method: "POST", headers: { "x-real-ip": "7.7.7.1" } }))).status).toBe(401);
+  });
+
   test("진입점 server.ts 가 앱의 모든 경로를 그대로 넘긴다", async () => {
     const server = (await import("../server")).default;
     expect(await (await server.fetch(new Request("http://x/api/health"))).json()).toEqual({ ok: true });

@@ -117,6 +117,21 @@ export function createApp(deps: AppDeps) {
     return user;
   };
 
+  // 접속 주소별 전체 요청 수 제한. 토큰 검증(Supabase Auth 호출)보다 먼저 센다:
+  // 아무 토큰이나 바꿔 가며 보내면 요청마다 Supabase 를 불러 로그인 한도를 소진시킬 수 있었다.
+  // 수집과 웹훅은 토큰·서명으로 따로 지키므로 세지 않는다.
+  const apiRate = Number(deps.env.API_RATE_PER_MIN);
+  const apiLimiter = new RateLimiter({ limit: Number.isFinite(apiRate) && apiRate > 0 ? apiRate : 300, windowMs: 60_000 });
+  app.use("/api/*", async (c, next) => {
+    if (c.req.method === "OPTIONS" || c.req.path === "/api/collect" || c.req.path === "/api/github/webhook") return next();
+    const retryAfter = apiLimiter.check(clientKey(c.req.raw.headers, { vercel: onVercel }));
+    if (retryAfter !== null) {
+      c.header("Retry-After", String(retryAfter));
+      return c.json({ error: `요청이 너무 많습니다. ${retryAfter}초 뒤에 다시 시도해 주세요` }, 429);
+    }
+    await next();
+  });
+
   // 로그인은 선택이다. 토큰이 있으면 사용자를 붙인다.
   app.use("/api/*", async (c, next) => {
     c.set("user", null);

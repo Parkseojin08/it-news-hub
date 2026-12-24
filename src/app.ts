@@ -497,7 +497,10 @@ export function createApp(deps: AppDeps) {
     const secret = github?.cfg.webhookSecret;
     if (!github || !secret) return c.json({ error: "웹훅이 설정되지 않았습니다" }, 503);
     const body = await c.req.text();
-    if (!verifyWebhookSignature(secret, body, c.req.header("x-hub-signature-256"))) return c.json({ error: "서명이 맞지 않습니다" }, 401);
+    if (!verifyWebhookSignature(secret, body, c.req.header("x-hub-signature-256"))) {
+      console.warn("[webhook] 서명이 맞지 않아 거부");
+      return c.json({ error: "서명이 맞지 않습니다" }, 401);
+    }
     const event = c.req.header("x-github-event") ?? "";
     let payload: any;
     try {
@@ -519,8 +522,10 @@ export function createApp(deps: AppDeps) {
           })(),
         );
       }
+      console.log(`[webhook] push 받음, 다시 점검할 프로젝트 ${targets.length}개`);
       return c.json({ ok: true, queued: targets.length }, 202);
     }
+    console.log(`[webhook] ${event || "이름 없는 이벤트"} 받음`);
     return c.json({ ok: true }, 202);
   });
 

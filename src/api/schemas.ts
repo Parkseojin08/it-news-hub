@@ -142,7 +142,7 @@ export const SourcesResponseSchema = z
 export const CollectResponseSchema = z
   .object({
     startedAt: z.string(),
-    sources: z.array(z.object({ sourceId: z.string(), status: z.enum(["ok", "failed", "skipped_not_due", "skipped_no_token"]), inserted: z.number().optional(), error: z.string().optional() })),
+    sources: z.array(z.object({ sourceId: z.string(), status: z.enum(["ok", "failed", "skipped_not_due", "skipped_no_token", "skipped_no_time"]), inserted: z.number().optional(), error: z.string().optional() })),
     matching: z.any(),
     reports: z.any(),
     exploited: z.any().openapi({ description: "저장된 결과 중 새로 KEV 에 오른 것 {flagged, reportsCreated}" }),

@@ -12,12 +12,26 @@ const TEXT_ARRAY = 1009;
 
 const iso = (d: Date | string | null): string | null => (d === null ? null : new Date(d).toISOString());
 
+export interface PgOptions {
+  /** 동시에 여는 연결 수 (기본 5) */
+  max?: number;
+  /** 쓰지 않는 연결을 닫기까지 (기본: 닫지 않음) */
+  idleTimeoutSec?: number;
+  /** 접속을 기다리는 시간 (기본 30초) */
+  connectTimeoutSec?: number;
+}
+
 /** PostgreSQL(Supabase) 저장소. 스키마는 migrations/0001_init.sql */
 export class PgRepo implements Repo {
   private sql: postgres.Sql;
-  constructor(databaseUrl: string, opts: { max?: number } = {}) {
+  constructor(databaseUrl: string, opts: PgOptions = {}) {
     // Supabase 연결 풀러(transaction 모드)에서는 prepared statement 를 쓰지 않는다
-    this.sql = postgres(databaseUrl, { prepare: false, max: opts.max ?? 5 });
+    this.sql = postgres(databaseUrl, {
+      prepare: false,
+      max: opts.max ?? 5,
+      ...(opts.idleTimeoutSec ? { idle_timeout: opts.idleTimeoutSec } : {}),
+      ...(opts.connectTimeoutSec ? { connect_timeout: opts.connectTimeoutSec } : {}),
+    });
   }
 
   /** 테스트와 종료 시 연결을 닫는다 */

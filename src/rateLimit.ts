@@ -1,6 +1,6 @@
 // 공개 점검 경로 보호: 요청 하나가 OSV·npm 외부 호출 수천 건을 일으키므로
 // (1) 클라이언트별 분당 요청 수와 (2) 서버 전체 동시 점검 수를 제한한다.
-// 단일 인스턴스(Render 무료) 기준의 프로세스 내 제한이다.
+// 프로세스 안에서만 세는 제한이다. Vercel 은 인스턴스를 여러 개 띄울 수 있어 인스턴스마다 따로 센다 (D-49).
 
 export interface RateLimiterOptions {
   limit: number; // 창 하나에 허용하는 요청 수
@@ -64,9 +64,13 @@ export class Semaphore {
   }
 }
 
-/** 프록시(Render) 뒤의 클라이언트 식별자. 위조될 수 있어 전역 동시 실행 상한과 함께 쓴다 */
-export function clientKey(headers: { get(name: string): string | null | undefined }): string {
-  const direct = headers.get("true-client-ip") ?? headers.get("cf-connecting-ip");
+/**
+ * 프록시 뒤의 클라이언트 식별자.
+ * Vercel 은 x-real-ip·x-forwarded-for 를 실제 접속 주소로 덮어쓰지만 나머지 헤더는 클라이언트가 보낸 그대로 넘긴다.
+ * Render 는 true-client-ip·cf-connecting-ip 를 채운다. 위조될 수 있어 동시 실행 상한과 함께 쓴다.
+ */
+export function clientKey(headers: { get(name: string): string | null | undefined }, opts: { vercel?: boolean } = {}): string {
+  const direct = opts.vercel ? headers.get("x-real-ip") : (headers.get("true-client-ip") ?? headers.get("cf-connecting-ip"));
   if (direct) return direct.trim();
   const xff = headers.get("x-forwarded-for");
   if (xff) return xff.split(",")[0]!.trim();

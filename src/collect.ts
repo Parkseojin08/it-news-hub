@@ -25,11 +25,19 @@ export interface CollectDeps {
   only?: string[];
   /** 있으면 연결된 레포의 lock 파일이 바뀌었는지 확인한다 (웹훅을 놓친 경우 대비) */
   github?: GitHubApp | null;
+  /** 이 시간 안에 끝나도록 단계마다 새 일을 그만 시작한다. 없으면 제한하지 않는다 (Vercel 은 정해진 시간이 지나면 함수를 끈다) */
+  budgetMs?: number;
+  /** 메일 발송 기록 저장을 다시 시도하는 간격 */
+  reportRetryDelaysMs?: number[];
 }
+
+/** budgetMs 가운데 출처 읽기에 쓸 몫과, 레포 확인을 새로 시작해도 되는 시점. 나머지는 권고 대조와 메일 발송에 남긴다 */
+const SOURCE_SHARE = 0.6;
+const REPO_SHARE = 0.8;
 
 export interface SourceRunResult {
   sourceId: string;
-  status: "ok" | "failed" | "skipped_not_due" | "skipped_no_token";
+  status: "ok" | "failed" | "skipped_not_due" | "skipped_no_token" | "skipped_no_time";
   inserted?: number;
   error?: string;
 }
@@ -45,18 +53,34 @@ export interface CollectSummary {
 
 /**
  * 잠든 무료 서비스(Render 의 RSSHub 등)는 첫 요청에 502·503·504 를 주거나 시간 초과가 난다.
- * 그 첫 요청이 서비스를 깨우므로 잠시 기다렸다 한 번 더 시도한다. 다른 오류는 바로 실패로 둔다.
+ * 그 첫 요청이 서비스를 깨우므로 잠시 기다렸다 한 번 더 시도한다. 다른 오류와, 기다릴 시간이 남지 않은 때는 바로 실패로 둔다.
  */
-export async function runWithWakeRetry<T>(fn: () => Promise<T>, delayMs: number): Promise<T> {
+export async function runWithWakeRetry<T>(fn: () => Promise<T>, delayMs: number, leftMs: () => number = () => Infinity): Promise<T> {
   try {
     return await fn();
   } catch (e) {
     const status = e instanceof HttpError ? e.status : null;
     const msg = (e as Error).message ?? "";
     const wakeable = status === 502 || status === 503 || status === 504 || /시간 초과|abort/i.test(msg);
-    if (!wakeable) throw e;
+    if (!wakeable || leftMs() <= delayMs) throw e;
     await new Promise((r) => setTimeout(r, delayMs));
     return fn();
+  }
+}
+
+/** ms 안에 끝나지 않으면 실패로 두고 다음으로 넘어간다 */
+async function within<T>(task: Promise<T>, ms: number): Promise<T> {
+  if (ms === Infinity) return task;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("시간 초과 (이번 수집에 쓸 시간이 끝남)")), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -80,6 +104,9 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
     hackerNewsTopN: deps.hackerNewsTopN ?? sourcesConfig.hackerNewsTopN,
     kevMinEntries: deps.kevMinEntries,
   };
+  const began = Date.now();
+  const leftFor = (share: number) => () => (deps.budgetMs === undefined ? Infinity : began + deps.budgetMs * share - Date.now());
+  const sourceLeft = leftFor(SOURCE_SHARE);
   const statuses = await deps.repo.getSourceStatuses();
   const results: SourceRunResult[] = [];
 
@@ -90,15 +117,20 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
       results.push({ sourceId: src.id, status: "skipped_not_due" });
       continue;
     }
-    // GitHub Advisory 는 토큰 없이 부르면 Render 공용 IP 의 비인증 한도로 403 이 난다.
+    // GitHub Advisory 는 토큰 없이 부르면 Render 등 클라우드 공용 IP 의 비인증 한도로 403 이 난다.
     // 토큰이 없는 호출(Supabase 예약기)에서는 실패로 남기지 않고 건너뛴다. 토큰이 오는 GitHub Actions 호출에서 받는다 (D-36)
     if (src.kind === "github_advisory" && !deps.env.GITHUB_API_TOKEN) {
       results.push({ sourceId: src.id, status: "skipped_no_token" });
       continue;
     }
+    // 시간이 다 됐으면 남은 출처는 상태를 바꾸지 않고 다음 수집에 맡긴다
+    if (sourceLeft() <= 0) {
+      results.push({ sourceId: src.id, status: "skipped_no_time" });
+      continue;
+    }
     const at = new Date().toISOString();
     try {
-      const out = await runWithWakeRetry(() => runCollector(src, ctx), deps.retryDelayMs ?? 45_000);
+      const out = await within(runWithWakeRetry(() => runCollector(src, ctx), deps.retryDelayMs ?? 45_000, sourceLeft), sourceLeft());
       if (out.kev) await deps.repo.replaceKev(out.kev);
       // 패키지가 있는 새 권고는 저장할 때 "대조 대기"가 된다 (matchPendingAdvisories)
       const inserted = await deps.repo.insertFeedItems(out.items);
@@ -134,7 +166,7 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
   let repos: CollectSummary["repos"];
   if (deps.github) {
     try {
-      repos = await syncLinkedRepos({ repo: deps.repo, github: deps.github, fetch: deps.fetch });
+      repos = await syncLinkedRepos({ repo: deps.repo, github: deps.github, fetch: deps.fetch }, undefined, leftFor(REPO_SHARE));
     } catch (e) {
       repos = { error: (e as Error).message };
     }
@@ -142,7 +174,7 @@ export async function runCollection(deps: CollectDeps, now = new Date()): Promis
 
   let reports: CollectSummary["reports"];
   try {
-    reports = await sendPendingReports(deps.repo, deps.mailAdapter ?? null, deps.reportPolicy ?? null, now);
+    reports = await sendPendingReports(deps.repo, deps.mailAdapter ?? null, deps.reportPolicy ?? null, now, deps.reportRetryDelaysMs);
   } catch (e) {
     reports = { error: (e as Error).message };
   }

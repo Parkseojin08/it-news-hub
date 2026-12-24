@@ -9,5 +9,5 @@
     "resolveJsonModule": true,
     "types": ["bun"]
   },
-  "include": ["src", "tests"]
+  "include": ["server.ts", "src", "tests"]
 }

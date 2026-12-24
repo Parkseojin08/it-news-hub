@@ -1,6 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { Scalar } from "@scalar/hono-api-reference";
 import { bodyLimit } from "hono/body-limit";
+import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import sourcesConfig from "../config/sources.json";
 import { safeEqual, type Authenticator, type AuthUser } from "./auth";
@@ -9,6 +10,7 @@ import { runCollection } from "./collect";
 import type { SourceConfig } from "./collectors";
 import { sortAtOf, typeRank, type FeedCursor, type Repo, type StoredFeedItem } from "./db/repo";
 import type { FetchLike } from "./http";
+import { gunzipLimited } from "./gunzip";
 import { GitHubApp, GitHubError, githubAppConfigFromEnv, githubErrorMessage, isLockPath, verifyWebhookSignature } from "./github";
 import { parseLockfile, validatePackageList } from "./lockfile";
 import { pushTouches, syncProjectRepo } from "./repoSync";
@@ -46,7 +48,15 @@ export interface AppDeps {
   collecting?: CollectLock;
   /** 응답 뒤에 이어서 할 일 (웹훅 처리). 테스트에서 기다릴 수 있게 바꿔 끼운다 */
   defer?: (task: Promise<unknown>) => void;
+  /** 요청 하나를 처리할 수 있는 최대 시간. 지나면 플랫폼이 강제로 끈다 (Vercel). 없으면 제한이 없다 */
+  maxRunMs?: number;
+  /** 메일 발송 기록 저장을 다시 시도하는 간격 */
+  reportRetryDelaysMs?: number[];
 }
+
+/** 받는 본문의 최대 크기. gzip 으로 보내면 푼 뒤의 크기다 */
+const MAX_BODY_BYTES = 15 * 1024 * 1024;
+const TOO_BIG = { error: "파일이 너무 큽니다 (15MB 이하)" };
 
 const VERSION_PREFIX = new Map((sourcesConfig.sources as SourceConfig[]).flatMap((s) => (s.versionTitlePrefix ? [[s.id, s.versionTitlePrefix] as const] : [])));
 
@@ -83,11 +93,14 @@ export function createApp(deps: AppDeps) {
   const classifier = deps.classifier ?? new Classifier();
   const origins = (deps.env.WEB_ORIGIN ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 
-  // WEB_ORIGIN 이 없으면 로컬 개발에서만 모든 출처를 허용한다. 운영(Render·NODE_ENV=production)에서는 닫는다 (리뷰 LOW)
-  const production = deps.env.NODE_ENV === "production" || deps.env.RENDER === "true";
+  // WEB_ORIGIN 이 없으면 로컬 개발에서만 모든 출처를 허용한다. 운영(Vercel·Render·NODE_ENV=production)에서는 닫는다 (리뷰 LOW)
+  const onVercel = !!deps.env.VERCEL;
+  const production = deps.env.NODE_ENV === "production" || deps.env.RENDER === "true" || onVercel;
   if (production && origins.length === 0) console.warn("[warn] WEB_ORIGIN 이 없어 브라우저 교차 출처 요청을 모두 막습니다.");
-  app.use("/api/*", cors({ origin: origins.length ? origins : production ? () => null : "*", allowHeaders: ["authorization", "content-type"], allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] }));
-  app.use("/api/*", bodyLimit({ maxSize: 15 * 1024 * 1024, onError: (c) => c.json({ error: "파일이 너무 큽니다 (15MB 이하)" }, 413) }));
+  app.use("/api/*", cors({ origin: origins.length ? origins : production ? () => null : "*", allowHeaders: ["authorization", "content-type", "content-encoding"], maxAge: 600, allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] }));
+  // 큰 프로젝트의 점검 결과는 수 MB 가 된다. Vercel 은 4.5MB 가 넘는 응답을 막으므로 압축해 흘려보낸다
+  app.use("/api/*", compress());
+  app.use("/api/*", bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json(TOO_BIG, 413) }));
 
   // 토큰 검증 결과를 짧게(60초) 캐시한다. 요청마다 Supabase Auth 를 부르지 않게 (리뷰 LOW)
   const authCache = new Map<string, { user: AuthUser | null; exp: number }>();
@@ -124,7 +137,7 @@ export function createApp(deps: AppDeps) {
   app.use("/api/*", async (c, next) => {
     if (!isScanRequest(c.req.method, c.req.path)) return next();
     const user = c.get("user");
-    const key = user ? `user:${user.id}` : `ip:${clientKey(c.req.raw.headers)}`;
+    const key = user ? `user:${user.id}` : `ip:${clientKey(c.req.raw.headers, { vercel: onVercel })}`;
     const retryAfter = scanLimiter.check(key);
     if (retryAfter !== null) {
       c.header("Retry-After", String(retryAfter));
@@ -140,6 +153,21 @@ export function createApp(deps: AppDeps) {
     } finally {
       release();
     }
+  });
+
+  // 웹은 큰 lock 파일을 gzip 으로 보낸다 (Vercel 은 요청 본문을 4.5MB 까지만 받는다). 요청 수 제한을 지난 것만 푼다
+  app.use("/api/*", async (c, next) => {
+    const encoding = c.req.header("content-encoding")?.trim().toLowerCase();
+    if (!encoding || encoding === "identity") return next();
+    if (encoding !== "gzip") return c.json({ error: "gzip 이 아닌 압축은 받지 않습니다" }, 415);
+    const body = await gunzipLimited(new Uint8Array(await c.req.raw.arrayBuffer()), MAX_BODY_BYTES);
+    if (body === "too_big") return c.json(TOO_BIG, 413);
+    if (body === "invalid") return c.json({ error: "압축된 요청을 풀지 못했습니다" }, 400);
+    const headers = new Headers(c.req.raw.headers);
+    headers.delete("content-encoding");
+    headers.delete("content-length");
+    c.req.raw = new Request(c.req.raw.url, { method: c.req.raw.method, headers, body });
+    await next();
   });
 
   const scanDeps = { fetch: deps.fetch, kevLookup: (c: string[]) => deps.repo.kevLookup(c) };
@@ -262,19 +290,21 @@ export function createApp(deps: AppDeps) {
     // 이미 수집 중이면 새로 시작하지 않고 그 결과를 기다린다.
     // (호출이 시간 초과로 끊긴 뒤 워크플로가 재시도하면 수집이 두 개 겹쳐 돌았다)
     // GitHub Actions 가 실행마다 주는 GITHUB_TOKEN(권한 없음, 실행 끝나면 만료)을 받으면 이번 수집의
-    // GitHub Advisory 조회에만 쓴다. 저장하지 않는다. 비인증 한도(IP 당 60회/시간)는 Render 공용 IP 에서 403 이 났다.
+    // GitHub Advisory 조회에만 쓴다. 저장하지 않는다. 비인증 한도(IP 당 60회/시간)는 Render 공용 IP 에서 403 이 났다 (Vercel 도 공용 IP 다).
     const ghToken = c.req.header("x-github-token")?.trim();
     const runEnv = !deps.env.GITHUB_API_TOKEN && ghToken ? { ...deps.env, GITHUB_API_TOKEN: ghToken } : deps.env;
     if (!inflight) {
       inflight = (async () => {
-        // 인스턴스가 둘 이상이어도(무중단 배포 겹침 등) 수집은 하나만: DB 임대 (15분이 지나면 풀림)
+        // 인스턴스가 둘 이상이어도(무중단 배포 겹침 등) 수집은 하나만: DB 임대.
+        // 끝나면 바로 풀고, 도중에 꺼지면 시간이 지나 풀린다. 강제로 끄는 시간이 정해진 곳에서는 그만큼만 잡는다
+        const leaseSec = deps.maxRunMs ? Math.ceil(deps.maxRunMs / 1000) + 30 : 15 * 60;
         const lock = deps.collecting;
         const got = async () => {
           if (lock?.closing) return false;
           // 임대를 얻는 중에 종료 신호가 와도 놓치지 않게, 얻기 전에 표시하고 못 얻으면 되돌린다
           if (lock) lock.held = true;
           try {
-            const ok = await deps.repo.acquireLease("collect", 15 * 60);
+            const ok = await deps.repo.acquireLease("collect", leaseSec);
             if (lock && !ok) lock.held = false;
             return ok;
           } catch (e) {
@@ -293,6 +323,9 @@ export function createApp(deps: AppDeps) {
             mailAdapter: deps.mailAdapter ?? null,
             reportPolicy: deps.reportPolicy ?? null,
             github,
+            // 강제로 꺼지기 전에 메일 발송과 임대 풀기까지 마치도록 30초를 남긴다
+            ...(deps.maxRunMs ? { budgetMs: deps.maxRunMs - 30_000 } : {}),
+            reportRetryDelaysMs: deps.reportRetryDelaysMs,
           });
         } finally {
           await deps.repo.releaseLease("collect").catch(() => {});

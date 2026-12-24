@@ -176,11 +176,15 @@ export async function syncProjectRepo(deps: RepoSyncDeps, project: Project, opts
   }
 }
 
-/** 수집 때마다: 오래 확인하지 않은 연결 프로젝트부터 limit 개 (웹훅을 놓쳐도 여기서 따라잡는다) */
-export async function syncLinkedRepos(deps: RepoSyncDeps, limit = 30): Promise<{ checked: number; updated: number; failed: number }> {
+/**
+ * 수집 때마다: 오래 확인하지 않은 연결 프로젝트부터 limit 개 (웹훅을 놓쳐도 여기서 따라잡는다).
+ * 남은 시간(leftMs)이 없으면 거기서 멈춘다. 나머지는 다음 수집 때 먼저 확인된다.
+ */
+export async function syncLinkedRepos(deps: RepoSyncDeps, limit = 30, leftMs: () => number = () => Infinity): Promise<{ checked: number; updated: number; failed: number }> {
   const projects = await deps.repo.listLinkedProjects({ limit });
   const sum = { checked: 0, updated: 0, failed: 0 };
   for (const p of projects) {
+    if (leftMs() <= 0) break;
     const r = await syncProjectRepo(deps, p, { force: false, report: true });
     sum.checked++;
     if (r.kind === "updated") sum.updated++;

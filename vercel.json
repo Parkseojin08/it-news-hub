@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "hono",
+  "bunVersion": "1.4.x",
+  "regions": ["icn1"],
+  "installCommand": "bun install --frozen-lockfile",
+  "buildCommand": "bun run typecheck && bun test"
+}

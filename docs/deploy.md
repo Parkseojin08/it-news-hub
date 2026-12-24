@@ -112,7 +112,7 @@ GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `htt
 
 - Callback URL: `https://it-news-hub-pi.vercel.app/github-callback.html`
 - "Request user authorization (OAuth) during installation": 켬. 설치가 끝나면 콜백으로 `code` 가 온다
-- Webhook URL: `https://it-news-hub-api.vercel.app/api/github/webhook`, Webhook secret 설정
+- Webhook URL: `https://it-news-hub-api.vercel.app/api/github/webhook`, Webhook secret 설정. 도착했는지는 Vercel 의 `it-news-hub-api` 로그에서 `[webhook]` 으로 찾는다 (무료 플랜은 최근 1시간만 남는다)
 - 권한: Repository → Contents: Read-only, Metadata: Read-only. 그 밖에는 없음
 - 이벤트 구독: Push
 - 설치 가능 범위: Any account

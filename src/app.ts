@@ -3,6 +3,7 @@ import { Scalar } from "@scalar/hono-api-reference";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import { cors } from "hono/cors";
+import { secureHeaders } from "hono/secure-headers";
 import sourcesConfig from "../config/sources.json";
 import { safeEqual, type Authenticator, type AuthUser } from "./auth";
 import { Classifier } from "./classify";
@@ -97,6 +98,8 @@ export function createApp(deps: AppDeps) {
   const onVercel = !!deps.env.VERCEL;
   const production = deps.env.NODE_ENV === "production" || deps.env.RENDER === "true" || onVercel;
   if (production && origins.length === 0) console.warn("[warn] WEB_ORIGIN 이 없어 브라우저 교차 출처 요청을 모두 막습니다.");
+  // 응답을 다른 사이트의 틀 안에 넣거나 종류를 추측해 실행하지 못하게 한다. 웹은 다른 출처에서 부르므로 CORP 는 켜지 않는다
+  app.use("*", secureHeaders({ crossOriginResourcePolicy: false, xFrameOptions: "DENY" }));
   app.use("/api/*", cors({ origin: origins.length ? origins : production ? () => null : "*", allowHeaders: ["authorization", "content-type", "content-encoding"], maxAge: 600, allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] }));
   // 큰 프로젝트의 점검 결과는 수 MB 가 된다. Vercel 은 4.5MB 가 넘는 응답을 막으므로 압축해 흘려보낸다
   app.use("/api/*", compress());

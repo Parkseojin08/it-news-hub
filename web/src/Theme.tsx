@@ -1,5 +1,5 @@
 // 밝은/어두운 화면 전환. 고른 값은 이 브라우저에 남기고, 고르기 전에는 기기 설정을 따른다
-// (처음 그릴 때 깜빡이지 않도록 index.html 의 짧은 스크립트가 저장된 값을 먼저 적용한다)
+// (처음 그릴 때 깜빡이지 않도록 public/theme.js 가 저장된 값을 먼저 적용한다)
 import { animate } from "animejs";
 import { useEffect, useRef, useState } from "react";
 import { reduced } from "./motion";

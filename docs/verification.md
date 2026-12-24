@@ -26,6 +26,14 @@
 | RSSHub Anthropic 응답 형식 (실제) | 직접 띄운 RSSHub 에서 세 라우트 모두 RSS 2.0 (news 10건, research·engineering 20건). description 에 본문 HTML 이 길게 들어 있어 XML 엔티티 한도(1000)를 넘겼다 → 해석 전에 본문 요소를 잘라내도록 수정. fixture `tests/fixtures/anthropic-*.rsshub.xml` | 확인 (실제 응답) | https://it-news-hub-rsshub.onrender.com/anthropic/news |
 | RSSHub API reference (rsshub.app/api/reference) | 페이지·`/api/openapi.json` 모두 403. 같은 내용을 만드는 소스 `lib/api/index.ts` 를 읽었다: OpenAPIHono + createRoute, `/openapi.json`, Scalar `/reference`, 라우트 `/namespace`, `/namespace/{namespace}`, `/radar/rules`, `/radar/rules/{domain}`, `/route/status` 등 (모두 GET, 인증 없음) | 확인 (소스. 페이지는 **미검증**) | https://github.com/DIYgod/RSSHub/blob/master/lib/api/index.ts |
 
+## Vercel 이전 확인 (실제 배포, 2026-12-24)
+
+- 피드 50건이 Render 서버와 같음. 응답 0.09~0.36초 (Render 0.98초).
+- 실제 사이트에서 4.87MB lock 파일을 압축해 올려 1.6초에 점검. 6.5MB 요청을 압축하지 않으면 Vercel 이 413, 압축하면 200.
+- 압축을 풀면 15MB 가 넘는 본문은 413. 접속 주소 헤더를 위조해도 요청 제한에 걸림.
+- pg_cron 과 GitHub Actions 에서 부른 수집 모두 200, 연결된 레포 1개 확인, 메일 설정 인식.
+- **미검증**: 로그인한 화면, 실제 알림 메일 발송, GitHub push 웹훅 (새 주소로는 아직 받지 않음).
+
 ## 실제 호출 기록 (로컬, 2026-12-15)
 
 - 수집 1회: 8개 공식 출처 성공 (GitHub Advisory 98, HN 30, GeekNews 20, KEV 1826, KNVD 10, OpenAI News 1464, Release Notes 584, Claude Code 15건). RSSHub 3개는 `RSSHUB_BASE_URL` 없음으로 실패 기록. 약 6.9초.

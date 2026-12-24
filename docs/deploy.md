@@ -1,45 +1,50 @@
 # 배포 권장 설정
 
-## 0. 현재 배포 상태 (2026-12-22)
+## 0. 현재 배포 상태 (2026-12-24)
 
 | 구성 | 위치 | 상태 |
 | --- | --- | --- |
 | 저장소 | https://github.com/Parkseojin08/it-news-hub (공개) | main |
-| 백엔드 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | live. main 푸시 후 CI(`ci.yml`)가 통과하면 자동 배포 (Auto-Deploy: After CI Checks Pass, 2026-12-17 확인) |
-| API 문서 | https://it-news-hub-api.onrender.com/api/reference | 동작 |
+| 백엔드 API | Vercel `it-news-hub-api` (Hobby, 서울 icn1, Bun 1.4) https://it-news-hub-api.vercel.app | READY. main 푸시 시 자동 배포. 빌드에서 타입 검사와 테스트를 통과해야 배포된다 (D-49) |
+| 이전 API | Render `it-news-hub-api` (무료, 싱가포르) https://it-news-hub-api.onrender.com | 되돌릴 때를 위해 켜 둔다. 사이트와 예약 수집은 더 이상 쓰지 않는다 |
+| API 문서 | https://it-news-hub-api.vercel.app/api/reference | 동작 |
 | 웹 | Vercel `it-news-hub` https://it-news-hub-pi.vercel.app | READY. 2026-12-17 저장소 연결(Settings → Git). main 푸시 시 자동 배포, 루트 디렉터리 `web` |
 | DB | Supabase `it-news-hub` (ap-northeast-2) | 마이그레이션 0001~0009 적용. API 가 `DATABASE_URL` 로 접속 |
 | RSSHub | Render `it-news-hub-rsshub` (무료 Docker, 싱가포르) https://it-news-hub-rsshub.onrender.com | live. 공식 이미지를 다이제스트로 고정 (`rsshub/Dockerfile`) |
 | 예약 수집 ① | GitHub Actions `collect` (매시 7·37분 UTC) | 켜짐. 실제로는 늦거나 빠진다 (켠 뒤 21시간에 2회) |
-| 예약 수집 ② | Supabase pg_cron `it-news-hub-collect` (매시 17·47분 UTC) | 동작. Vault `collect_token` 등록, 2026-12-17 호출 200 확인. 2026-12-17 Render 에 `GITHUB_API_TOKEN`(권한 없는 fine-grained 토큰)을 넣어 이 경로에서도 GitHub Advisory 를 받는다 |
+| 예약 수집 ② | Supabase pg_cron `it-news-hub-collect` (매시 17·47분 UTC) | 동작. Vault `collect_token` 등록, 2026-12-17 호출 200 확인. 서버에 `GITHUB_API_TOKEN`(권한 없는 fine-grained 토큰)을 넣어 이 경로에서도 GitHub Advisory 를 받는다 |
 | CI | GitHub Actions `ci` | 푸시·PR 마다 서버 테스트·타입 검사, 웹 린트·테스트·빌드 |
 
 넣어 둔 값:
 
-- Render API: `DATABASE_URL`, `COLLECT_TOKEN`, `GITHUB_API_TOKEN`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET`(비밀값), `MAIL_FROM`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable 키), `WEB_ORIGIN`, `WEB_BASE_URL`, `RSSHUB_BASE_URL`
+- Vercel API (`it-news-hub-api`, Production): `DATABASE_URL`, `COLLECT_TOKEN`, `GITHUB_API_TOKEN`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET`(비밀값), `MAIL_FROM`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable 키), `WEB_ORIGIN`, `WEB_BASE_URL`, `RSSHUB_BASE_URL`
 - Render RSSHub: `NODE_ENV=production`, `CACHE_TYPE=memory`
 - GitHub Secrets: `COLLECT_URL`, `COLLECT_TOKEN`
 - Supabase Vault: `collect_url`, `collect_token`
-- Vercel: `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
+- Vercel 웹 (`it-news-hub`): `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
 
-빠진 값은 없다 (2026-12-22 확인). `GITHUB_API_TOKEN` 은 만료일(발급 후 약 1년)에 사용자가 다시 발급해 바꾼다.
+빠진 값은 없다 (2026-12-24 새 서버에서 DB·수집·레포 확인·메일 설정 인식까지 확인). `GITHUB_API_TOKEN` 은 만료일(발급 후 약 1년)에 사용자가 다시 발급해 바꾼다.
 
 GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `https://nznqkaxpbmpmfyjxqcih.supabase.co/auth/v1/callback`), Supabase GitHub 공급자 켬, Site URL `https://it-news-hub-pi.vercel.app`, Redirect URL `https://it-news-hub-pi.vercel.app/**`. `/auth/v1/authorize?provider=github` 가 GitHub 로 302 이동하는 것까지 확인.
 
-## 1. 백엔드 API·수집기 (Render 무료 웹 서비스)
+## 1. 백엔드 API·수집기 (Vercel 함수)
 
 | 항목 | 값 |
 | --- | --- |
-| 런타임 | Node |
-| 빌드 명령 | `bun install` |
-| 시작 명령 | `bun src/index.ts` |
-| 루트 디렉터리 | 저장소 루트 |
-| 환경 변수 | `.env.example` 의 이름 (DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY, COLLECT_TOKEN, RSSHUB_BASE_URL, WEB_ORIGIN, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN, MAIL_FROM, WEB_BASE_URL, 선택 GITHUB_API_TOKEN) |
+| 프로젝트 | `it-news-hub-api` (웹과 다른 프로젝트라 서버 비밀값이 웹 빌드에 들어가지 않는다) |
+| 루트 디렉터리 | 저장소 루트. 설정은 `vercel.json`, 진입점은 `server.ts` |
+| 런타임 | Bun 1.4 (`bunVersion`), 지역 icn1 (DB 와 같은 서울) |
+| 빌드 명령 | `bun run typecheck && bun test` (실패하면 배포되지 않는다) |
+| 환경 변수 | `.env.example` 의 이름. Production 에만 넣는다. 바꾸면 재배포해야 적용된다 |
 
-- Bun: Render 네이티브 런타임이 Bun 을 지원한다. 버전은 저장소 루트의 `.bun-version`(1.4.5)으로 고정했다. `BUN_VERSION` 환경 변수를 넣으면 그 값이 우선한다 (docs/verification.md).
-- 무료 서비스는 15분 동안 요청이 없으면 잠들고, 깨우는 데 약 1분 걸린다. 수집 워크플로는 먼저 최대 5분 동안 서버를 깨우고, 시간 초과 300초로 부른 뒤 실패하면 1회 재시도한다. 다른 수집이 돌고 있어 건너뛰면 최대 17분 동안 1분마다 다시 부른다 (D-44).
+- 함수는 최대 300초다. 수집은 270초 안에 끝나게 나누고, 못 한 출처는 다음 수집에 맡긴다.
+- 요청·응답 본문은 4.5MB 까지다. 웹이 1MB 넘는 lock 파일을 gzip 으로 보내고, 서버는 15MB 까지만 푼다. 응답은 압축해 흘려보낸다.
+- 요청 제한과 동시 점검 수는 인스턴스마다 따로 센다.
+- 웹 프로젝트는 `web/vercel.json` 을 쓴다. 이 파일이 없으면 Vercel 이 루트의 서버용 설정을 읽어 웹 빌드가 실패한다.
 - 서버 안에 스케줄러는 없다.
 - API 문서: 배포 주소의 `/api/openapi.json`(OpenAPI 3.1), `/api/reference`(Scalar 화면).
+
+**Render 로 되돌리기**: `src/index.ts` 가 그대로 상주 서버로 돈다 (빌드 `bun install`, 시작 `bun src/index.ts`, Bun 버전은 `.bun-version`). 웹 `VITE_API_BASE_URL`(재배포), GitHub Secret `COLLECT_URL`, Vault `collect_url`, GitHub App Webhook URL 네 곳을 https://it-news-hub-api.onrender.com 로 바꾼다. 무료 서비스는 15분 동안 요청이 없으면 잠든다.
 
 ## 2. RSSHub (별도 서비스)
 
@@ -73,11 +78,12 @@ GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `htt
 
 - `.github/workflows/collect.yml`: 매시 7분, 37분(UTC).
 - 저장소 Secrets: `COLLECT_URL`(백엔드 주소), `COLLECT_TOKEN`(서버와 같은 값).
+- 먼저 서버가 응답하는지 최대 5분 확인하고, 실패하면 1회 재시도한다. 다른 수집이 돌고 있어 건너뛰면 최대 17분 동안 1분마다 다시 부른다 (D-44).
 - 공개 저장소에서 60일 동안 활동이 없으면 예약 실행이 자동으로 꺼진다.
 
 ## 7. 메일 보고
 
-- Render 무료는 SMTP 포트가 막혀 있어 HTTPS API 로 보낸다. **메일 전용 Gmail 계정 + Gmail API** 를 쓴다 (D-40). `GMAIL_*` 값이 없고 `RESEND_API_KEY` 가 있으면 Resend 로 보낸다.
+- SMTP 대신 HTTPS API 로 보낸다 (Render 무료는 SMTP 포트가 막혀 있어 이렇게 정했고, 그대로 쓴다). **메일 전용 Gmail 계정 + Gmail API** 를 쓴다 (D-40). `GMAIL_*` 값이 없고 `RESEND_API_KEY` 가 있으면 Resend 로 보낸다.
 - 설정이 없으면 메일을 보내지 않고 `report_log` 에 pending 으로만 남긴다. 설정한 뒤에는 7일 이내 기록만 보낸다.
 - 보고 방식: 수집할 때마다 받는 사람별로 한 통에 묶어 보낸다 (`src/report/policy.ts`). 실패하면 다음 수집 때 한 번 더 보낸다. 연결 끊김·한도 초과처럼 설정 쪽 오류는 시도 횟수를 쓰지 않고 풀릴 때까지 남겨 둔다.
 - 확인: 내 프로젝트 → 메일 알림 → "테스트 메일 보내기" (본인 주소로만, 10분에 3통).
@@ -88,7 +94,7 @@ GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `htt
 2. 그 계정으로 [Google Cloud](https://console.cloud.google.com/) 에서 프로젝트를 **새로** 만들고 Gmail API 를 켠다.
 3. [개인 모드 설정 화면](https://console.cloud.google.com/auth/overview/personal?clientType=desktop)을 그 프로젝트로 열어 "데스크톱 앱" OAuth 클라이언트를 만들고 JSON 을 내려받는다.
 4. `node scripts/gmail-connect.mjs <JSON 경로>` 를 실행하고 전용 계정으로 허용한다. 동의 화면에서 **"메일 보내기" 상자를 꼭 선택한다** (빠뜨리면 메일을 보낼 수 없다). 환경 변수 4개가 클립보드에 들어간다 (화면에는 찍지 않는다).
-5. Render → Environment → Edit → Add variable → Import from .env 에 붙여 넣고 저장한다. 내려받은 JSON 은 지운다.
+5. Vercel → `it-news-hub-api` → Settings → Environment Variables 의 추가 창에서 Key 칸에 붙여 넣고 Production 으로 저장한 뒤 재배포한다. 이미 있는 이름이 섞이면 저장되지 않으니 먼저 지우거나 하나씩 고친다. 내려받은 JSON 은 지운다.
 
 **개인 모드를 쓰는 이유**
 
@@ -106,12 +112,12 @@ GitHub 로그인 (2026-12-17 설정): GitHub OAuth App "IT News Hub"(콜백 `htt
 
 - Callback URL: `https://it-news-hub-pi.vercel.app/github-callback.html`
 - "Request user authorization (OAuth) during installation": 켬. 설치가 끝나면 콜백으로 `code` 가 온다
-- Webhook URL: `https://it-news-hub-api.onrender.com/api/github/webhook`, Webhook secret 설정
+- Webhook URL: `https://it-news-hub-api.vercel.app/api/github/webhook`, Webhook secret 설정
 - 권한: Repository → Contents: Read-only, Metadata: Read-only. 그 밖에는 없음
 - 이벤트 구독: Push
 - 설치 가능 범위: Any account
 
-**Render 환경 변수**: `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID` (비밀 아님), `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET` (비밀, 사용자가 넣는다). 앞의 넷 중 하나라도 없으면 레포 연결은 꺼지고 화면에도 나오지 않는다.
+**서버 환경 변수**: `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID` (비밀 아님), `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET` (비밀, 사용자가 넣는다). 앞의 넷 중 하나라도 없으면 레포 연결은 꺼지고 화면에도 나오지 않는다.
 
 **보안 설계**
 

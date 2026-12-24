@@ -5,7 +5,7 @@
 --
 -- 비밀값은 이 파일에 넣지 않는다. Vault 에 다음 이름으로 넣는다 (SQL 편집기에서 사용자가 실행):
 --   select vault.create_secret('<COLLECT_TOKEN 과 같은 값>', 'collect_token');
--- collect_url 은 공개 주소라 아래에서 넣는다. 토큰이 없으면 아무것도 호출하지 않는다.
+-- collect_url 은 공개 주소라 아래에서 넣는다. 2026-12-24 Vercel 주소로 바꿨다 (vault.update_secret, D-49). 토큰이 없으면 아무것도 호출하지 않는다.
 
 create extension if not exists pg_cron;
 create extension if not exists pg_net;

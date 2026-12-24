@@ -1,6 +1,6 @@
 // Gmail 연결 도우미. 메일 전용 계정의 주인이 자기 컴퓨터에서 직접 실행한다.
 //   node scripts/gmail-connect.mjs <Google 에서 내려받은 client_secret_….json 경로>
-// 브라우저에서 "메일 보내기" 권한만 허용하면, Render 에 붙여 넣을 환경 변수를 클립보드에 넣는다.
+// 브라우저에서 "메일 보내기" 권한만 허용하면, Vercel 에 붙여 넣을 환경 변수를 클립보드에 넣는다.
 // 비밀값은 화면에 찍지 않고 파일로도 남기지 않는다.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -92,7 +92,7 @@ const server = createServer(async (req, res) => {
     reply(200, "연결됐습니다. 이 창을 닫고 터미널의 안내를 따라 주세요.");
     console.log(`\n[완료] ${email} 계정으로 연결했습니다.`);
     console.log("환경 변수가 클립보드에 있습니다. 다른 것을 복사하기 전에 바로 붙여 넣으세요.");
-    console.log("  Render → it-news-hub-api → Environment → Edit → Add variable → Import from .env → 붙여 넣기 → 저장");
+    console.log("  Vercel → it-news-hub-api → Settings → Environment Variables → 추가 창의 Key 칸에 붙여 넣기 → Production → 저장 → 재배포 (이미 있는 이름은 먼저 지우거나 하나씩 수정)");
     console.log("끝나면 내려받은 JSON 파일을 지우세요. 메일 전용 계정이 아니라면 붙여 넣지 말고 다시 실행하세요.");
     server.close();
     setTimeout(() => process.exit(0), 300);

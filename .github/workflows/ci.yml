@@ -1,6 +1,5 @@
 # 푸시와 PR 마다 테스트·타입 검사·웹 빌드를 돌린다 (리뷰 M).
-# Render 는 main 푸시에 자동 배포하므로, 대시보드에서 Auto-Deploy 를 "After CI Checks Pass" 로 두면
-# 이 검사가 통과한 커밋만 배포된다.
+# API(Vercel it-news-hub-api)는 빌드 명령에 타입 검사와 테스트가 있어, 통과한 커밋만 배포된다 (vercel.json).
 name: ci
 
 on:

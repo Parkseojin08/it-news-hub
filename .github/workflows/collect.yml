@@ -1,6 +1,6 @@
 # 수집 엔드포인트를 주기적으로 호출한다. 서버 안에는 스케줄러가 없다.
 # 필요한 GitHub Secrets (값은 사용자가 넣는다):
-#   COLLECT_URL   - 백엔드 API 기준 주소 (예: https://<서비스>.onrender.com)
+#   COLLECT_URL   - 백엔드 API 기준 주소 (예: https://<프로젝트>.vercel.app)
 #   COLLECT_TOKEN - 서버의 COLLECT_TOKEN 과 같은 값
 name: collect
 
@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Call collect endpoint (Render 가 잠들어 있을 수 있어 시간 초과를 넉넉히, 실패 시 1회 재시도)
+      - name: Call collect endpoint (함수 최대 300초에 맞춘 시간 초과, 실패 시 1회 재시도)
         env:
           COLLECT_URL: ${{ secrets.COLLECT_URL }}
           COLLECT_TOKEN: ${{ secrets.COLLECT_TOKEN }}
@@ -44,7 +44,7 @@ jobs:
             fi
             return 1
           }
-          # 잠든 Render 무료 서버는 깨어나는 몇 분 동안 바로 502 를 준다 (2026-12-20 기록: 요청 후 3분 30초 뒤 기동).
+          # Vercel 은 보통 첫 번째에 응답한다. 배포 중이거나 잠드는 서버로 되돌렸을 때를 위해 남겨 둔다 (Render 는 깨어나는 데 3분 30초 걸린 적이 있다).
           # 502 가 바로 오는지 시간 초과까지 가는지에 따라 한 번에 걸리는 시간이 달라, 횟수 대신 시간으로 5분을 채운다.
           # 깨우지 못해도 아래 호출과 재시도는 그대로 한다
           wake() {
@@ -65,7 +65,7 @@ jobs:
             sleep 30
             rc=0; call || rc=$?
           fi
-          # 건너뛴 것은 수집한 것이 아니다. 앞 수집이 끝나거나(보통 몇 분) 임대가 만료될 때까지(최대 15분) 기다렸다 다시 부른다
+          # 건너뛴 것은 수집한 것이 아니다. 앞 수집이 끝나거나(보통 몇 분) 임대가 만료될 때까지(Vercel 5분 30초, 상주 서버 15분) 기다렸다 다시 부른다
           end=$((SECONDS + 1020))
           while [ "${rc}" = "2" ] && [ "${SECONDS}" -lt "${end}" ]; do
             echo "다른 수집이 끝나기를 1분 기다렸다 다시 시도"

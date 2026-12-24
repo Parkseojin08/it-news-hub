@@ -3,7 +3,7 @@
 `package-lock.json` 을 올리면 패키지별 취약점, 권장 버전, 지원 중단 여부를 보여주고, 내 스택과 관련된 보안 권고와 개발 뉴스를 모아 보여준다. LLM 을 쓰지 않는다. 같은 입력에는 항상 같은 결과가 나온다.
 
 - 웹: https://it-news-hub-pi.vercel.app
-- API 문서: https://it-news-hub-api.onrender.com/api/reference
+- API 문서: https://it-news-hub-api.vercel.app/api/reference
 
 ## 구성
 
